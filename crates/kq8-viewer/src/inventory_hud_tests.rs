@@ -145,6 +145,45 @@ fn original_inventory_hud_binding_count_blink_render_and_dispatch_matrix() {
             render(&mut gui, panel, size, &specs);
         }
     }
+    // M8 modern controls: the selected healing slot gets a gold outline and
+    // nothing else in the bar changes.
+    {
+        let mut gui = app.world_mut().resource_mut::<Gui>();
+        let [l, t, r, b] = rect(&gui, Panel::Slots, "IDCTL_HEALTHBAR_1");
+        let (size, specs) = parts(&mut gui, Panel::Slots, 2500.0);
+        let plain = render(&mut gui, Panel::Slots, size, &specs);
+        gui.healing_mark = Some(0);
+        let (_, specs) = parts(&mut gui, Panel::Slots, 2500.0);
+        assert_eq!(text(&gui, Panel::Slots, &specs, "IDCTL_HEALTHBAR_1TEXT").as_deref(), Some("1"));
+        let marked = render(&mut gui, Panel::Slots, size, &specs);
+        // The other seven dimmed: their numbers too, this one not.
+        gui.slots_dim = true;
+        let (_, specs) = parts(&mut gui, Panel::Slots, 2500.0);
+        let dimmed = render(&mut gui, Panel::Slots, size, &specs);
+        gui.slots_dim = false;
+        gui.healing_mark = None;
+        let mut darker = [0; 8];
+        for (i, (a, b)) in marked.chunks(4).zip(dimmed.chunks(4)).enumerate() {
+            let (x, y) = (i as i32 % size[0], i as i32 / size[0]);
+            let other = (0..8).find(|k| {
+                let [l, t, r, b] = rect(&gui, Panel::Slots, &format!("IDCTL_HEALTHBAR_{}", k + 1));
+                *k > 0 && (l..r).contains(&x) && (t..b).contains(&y)
+            });
+            let want = |v: u8| if other.is_some() { (u32::from(v) * DIM_PERCENT / 100) as u8 } else { v };
+            assert_eq!(b, [want(a[0]), want(a[1]), want(a[2]), a[3]], "at {x}, {y}");
+            if let Some(k) = other.filter(|_| a != b) { darker[k] += 1; }
+        }
+        println!("dimmed pixels by slot: {darker:?}");
+        assert!(darker[0] == 0 && darker[1..].iter().all(|n| *n > 100));
+        let changed: Vec<_> = plain.chunks(4).zip(marked.chunks(4)).enumerate().filter(|(_, (a, b))| a != b)
+            .map(|(i, (_, new))| (i as i32 % size[0], i as i32 / size[0], new.to_vec())).collect();
+        println!("outline of [{l}, {t}, {r}, {b}] in {size:?}: {} pixels changed", changed.len());
+        assert!(changed.iter().all(|(x, y, new)| new[..] == [255, 209, 64, 255]
+            && (l..r).contains(x) && (t..b).contains(y)
+            && (*x < l + 2 || *x >= r - 2 || *y < t + 2 || *y >= b - 2)));
+        let whole = (4 * (r - l + b - t) - 16) as usize;
+        assert!(changed.len() * 10 >= whole * 9, "all four sides, but for the number: {} of {whole}", changed.len());
+    }
     // A retained zero-dose health item has neither its picture nor zero text.
     {
         let mut sim = app.world_mut().resource_mut::<DoorSim>();
@@ -175,5 +214,28 @@ fn original_inventory_hud_binding_count_blink_render_and_dispatch_matrix() {
     assert_eq!(app.world().resource::<DoorSim>().active.world.hand.as_deref(), Some(candle.as_str()));
     named(&mut app, "1"); // the now-empty health slot shares the clear action
     assert!(app.world().resource::<DoorSim>().active.world.hand.is_none());
+    // M8 gamepad rule 9: while the inventory is open the item in use is
+    // outlined and stays in the strip; it leaves it when the bar has gone.
+    {
+        let mut gui = app.world_mut().resource_mut::<Gui>();
+        let [l, t, r, b] = rect(&gui, Panel::Top, "IDCTL_INVBAR_QUEST1");
+        let look = |gui: &mut Gui, held: Option<&String>| {
+            gui.look = Some(BarLook { control: String::new(), bottom_was_away: false });
+            gui.hand = held.cloned();
+            let (size, specs) = parts(gui, Panel::Top, 2500.0);
+            (size[0], render(gui, Panel::Top, size, &specs))
+        };
+        let (_, plain) = look(&mut gui, None);
+        let (width, marked) = look(&mut gui, Some(&candle));
+        let changed: Vec<_> = plain.chunks(4).zip(marked.chunks(4)).enumerate().filter(|(_, (a, b))| a != b)
+            .map(|(i, (_, new))| (i as i32 % width, i as i32 / width, new.to_vec())).collect();
+        println!("outline of the item in use [{l}, {t}, {r}, {b}]: {} pixels changed", changed.len());
+        assert!(!changed.is_empty() && changed.iter().all(|(x, y, new)| new[..] == [255, 209, 64, 255]
+            && (l..r).contains(x) && (t..b).contains(y)
+            && (*x < l + 2 || *x >= r - 2 || *y < t + 2 || *y >= b - 2)));
+        gui.look = None;
+        assert!(gui.strip().iter().all(|(n, _)| *n != candle), "then it leaves the strip, as in the original");
+        gui.hand = None;
+    }
     println!("HUD PASS: original tags/art CPU draw; empty counts; thresholds; shared phases; equipment identity; no count restart; held coins and named empty cells");
 }

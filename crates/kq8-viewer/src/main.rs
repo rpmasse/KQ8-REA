@@ -66,7 +66,10 @@ mod display_mode;
 mod draw_distance;
 mod effects_view;
 mod fps_hud;
+mod fullscreen_switch;
 mod game_camera;
+mod modern_camera;
+mod button_hints;
 mod ground_haze;
 mod ground_anim_view;
 mod gui_view;
@@ -89,6 +92,7 @@ mod option_settings;
 mod live_palette;
 mod graphics_runtime;
 mod system_palette;
+mod gamepad_input;
 mod keyboard_input;
 mod sound_view;
 mod talk_view;
@@ -213,8 +217,13 @@ struct Args {
     /// `--dynamic on|off`: overrides `Options.cs`'s `useDynamicLighting`
     /// (M1 7d); `None` = as `Options.cs` says.
     dynamic: Option<bool>,
-    /// `--smooth` (ours; DESIGN S-1): smooth animation on; without it, off.
+    /// `--smooth` (ours; DESIGN S-1): smooth animation on for this run;
+    /// without it, as saved in Graphics (off at first).
     smooth: bool,
+    /// `--camera modern|classic`: instead of the saved style (M8).
+    camera: Option<kq8_core::mouse_menu::CameraStyle>,
+    /// `--dev-keys`: the helper keys F, G, B, H and U work.
+    dev_keys: bool,
     /// `--sound on|off`: open the sound card (default on); off still runs
     /// the sound rules and `sound.log` (M3 3h-2).
     sound: bool,
@@ -261,6 +270,8 @@ fn parse_args() -> Result<Args, String> {
         presentation: Default::default(),
         dynamic: None,
         smooth: false,
+        camera: None,
+        dev_keys: false,
         sound: true,
     };
     let mut it = std::env::args().skip(1);
@@ -400,6 +411,14 @@ fn parse_args() -> Result<Args, String> {
             "--display-profile" => a.display_profile = graphics_runtime::Profile::parse(&value()?)?,
             "--windowed" => a.presentation = graphics_runtime::Presentation::Windowed,
             "--fullscreen" => a.presentation = graphics_runtime::Presentation::Fullscreen,
+            "--camera" => {
+                use kq8_core::mouse_menu::CameraStyle;
+                a.camera = Some(match value()?.to_ascii_lowercase().as_str() {
+                    "modern" => CameraStyle::Modern,
+                    "classic" => CameraStyle::Classic,
+                    v => return Err(format!("--camera needs modern or classic, not '{v}'")),
+                })
+            }
             "--sound" => {
                 a.sound = match value()?.as_str() {
                     "on" => true,
@@ -415,6 +434,7 @@ fn parse_args() -> Result<Args, String> {
                 })
             }
             "--smooth" => a.smooth = true,
+            "--dev-keys" => a.dev_keys = true,
             "--lift" => a.lift = Some(value()?.parse().map_err(|_| "--lift needs a number".to_string())?),
             "--jump" => a.jump.push(value()?.parse().map_err(|_| "--jump needs an update number".to_string())?),
             "--turn" => {
@@ -497,14 +517,17 @@ Showing things:
   --fullscreen              use the selected exclusive fullscreen resolution
   --windowed                use the selected windowed resolution (fresh install: 640x480)
   --game <folder>            where the game is (default MASK; or KQ8_GAME_DIR)
+  --camera modern|classic    camera style, instead of the saved one (timed tests: classic)
   --sound on|off             play sound through the sound card (default on)
   --light x1|x2|off          light of the ground and objects at the start (default x1; F7)
   --dynamic on|off           dynamic lights, instead of what Options.cs says
-  --smooth                   smooth animation, drawn between frames (default off; console: smooth)
+  --smooth                   smooth animation on for this run (otherwise as saved in Options > Graphics; console: smooth)
   --haze on|off              distance fog at the start (default on; F8)
   --corners on|off           bottom bar's corner panels at the window's edges (default off; F6)
 
 Used mostly for debugging:
+  --dev-keys                 helper keys: F flying camera, G / B lift Connor, H hidden objects,
+                             U ground view (F then no longer draws or sheathes)
   --model <file>             show one model, e.g. --model smlchest.KQS
   --palette <file>           another palette for --model
   --frames <number>          close the window by itself after that many frames
@@ -537,7 +560,9 @@ N is an update number (15 updates per second):
   --key NAME,N               press space, tab, f3, f4 or 1-8, or click a bar control
                              (left:NAME / right:NAME), before update N + 1 (repeatable);
                              mappan:DX:DY / mapzoom:DX drag the magic map (layout pixels);
-                             physical:KEY presses a physical key through its current binding
+                             physical:KEY presses a physical key through its current binding;
+                             pad:BUTTON, pad-hold:BUTTON:UNTIL, pad-stick:left|right:X:Y:UNTIL and,
+                             in menus, pad-ui:BUTTON use a made-up gamepad
   --kept-maps SAVE           other worlds' maps from an original saved game (read only)
   --special ITEMS,N          play Connor's special movements (separated by ;)
   --command \"WORDS\",N      run one script command at update N (repeatable)
@@ -591,7 +616,6 @@ fn main() -> ExitCode {
     if let Some(on) = args.dynamic {
         load::override_dynamic_lighting(on);
     }
-    let smooth_line = smooth_view::set(args.smooth);
     let mut log = match Log::create("viewer") {
         Ok(l) => l,
         Err(e) => {
@@ -602,7 +626,6 @@ fn main() -> ExitCode {
     let started = Instant::now();
     log.summary(format!("log file: {}", log.path().display()));
     log.summary(renderer_policy.summary());
-    log.summary(smooth_line);
     timeline::mark(&mut log, "the program runs, its log is open (cargo's own checks come before this)");
     // Made once at start-up, so the size difference between the two
     // kinds does not matter.
@@ -630,6 +653,8 @@ fn main() -> ExitCode {
     let mut preferences = option_settings::Preferences::load(&opts.game);
     log.summary(format!("anti-aliasing: saved {}", preferences.anti_aliasing.label()));
     log.summary(format!("anisotropic: saved {}", preferences.anisotropic.label()));
+    // `--smooth` counts for this run only; the saved choice stays.
+    log.summary(format!("{}; saved {}", smooth_view::set(args.smooth || preferences.smooth_animation.on), preferences.smooth_animation.label()));
     let interactive_draw_cap = args.frames.is_none() && args.updates.is_none();
     let replay_clock = !args.sound && args.frames.is_some() && !args.menu_input.is_empty()
         && std::env::var_os("KQ8_TEST_REPLAY_CLOCK").as_deref() == Some(std::ffi::OsStr::new("1"));
@@ -767,7 +792,8 @@ fn main() -> ExitCode {
         Scene::Ground(Some(read)) => { app.insert_resource(world_build::object_light(read, &opts)); }
         Scene::Ground(None) => {} // The loading screen installs Daventry's lights when New is selected.
     }
-    keyboard_input::register(&mut app, &opts.game);
+    app.insert_resource(gamepad_input::Pad::new(!interactive_draw_cap));
+    keyboard_input::register(&mut app, &opts.game, args.dev_keys);
     object_light::add(&mut app);
     building_light::add(&mut app);
     ground_haze::add(&mut app);
@@ -801,6 +827,13 @@ fn main() -> ExitCode {
                 app.add_systems(Startup, world_build::build_pending);
             }
             app.insert_resource(Settings { frame_limit: args.frames, update_limit: args.updates, started, last_report: Instant::now(), radius: 0.0 })
+                .insert_resource(modern_camera::ModernCamera::new(args.camera, !interactive_draw_cap))
+                .add_systems(world_build::BuildWorld, modern_camera::setup)
+                .add_systems(Update, modern_camera::input.before(game_camera::camera_input).run_if(world_build::running))
+                .add_systems(Update, (modern_camera::draw, modern_camera::draw_crosshair).chain().after(game_camera::camera_draw).before(terrain_view::toggle_markers).run_if(world_build::running))
+                .add_systems(Update, modern_camera::release.run_if(not(world_build::running)))
+                .init_resource::<button_hints::HintLog>()
+                .add_systems(Update, button_hints::draw.after(gui_view::gui_draw).after(modern_camera::draw_crosshair))
                 .insert_resource(connor_view::StartLift(args.lift))
                 .insert_resource(connor_view::HoldIntent(args.hold))
                 .insert_resource(args.route)
@@ -821,6 +854,7 @@ fn main() -> ExitCode {
                 .insert_resource(door_view::AiOff(args.no_ai))
                 .insert_resource(door_view::GodStart(args.god))
                 .insert_resource(gui_view::KeyAt(args.key))
+                .init_resource::<gui_view::HealingSlot>()
                 // Game logic at the original's 15 updates per second
                 // (docs/DESIGN.md, M2 "Physics rate").
                 .insert_resource(Time::<Fixed>::from_hz(kq8_core::UPDATES_PER_SECOND))

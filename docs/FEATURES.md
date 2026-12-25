@@ -415,6 +415,102 @@ measures reach to its box in the building's own axes (Q75).
 
 ## The camera
 
+Options > Camera Style chooses **Modern** (default) or **Classic**.
+Timed test runs use Classic unless `--camera modern` is given.
+
+### Modern (M8, not in the original)
+
+- **View:** over Connor's right shoulder. The mouse turns it, Shift + wheel
+  zooms, C swings it behind him. Walls, ground and closed doors bring it
+  closer.
+- **Movement:** forward and the side keys go where the view points; back
+  steps backward while facing forward.
+- **Crosshair:** E and the left button act at the middle of the view. A
+  gold ring marks something E can use in reach, grey something too far,
+  red an enemy while a weapon is out. The item in use is shown beside it.
+- **E (Interact):** opens, talks, picks up, or uses the item in use on the
+  target, weapon out or not. It has the same key as the original's Toggle
+  Cursor, which is what Options > Controls calls it with Classic.
+- **Left button (Attack):** swings or shoots with a weapon out, even with
+  an item in use; throws a rock in use; with nothing out it does what E
+  does. As in the original, clicking a friend talks instead of attacking.
+- **Healing items:** , and . select the previous or next one carried
+  (potions too) and use nothing; V uses the selected one, outlined in
+  gold. 1-8 still use a slot at once and select it. A used-up item hands
+  over to the next one carried. The eight slots stay up while the bar is
+  hidden, as long as one of them holds something; not in cutscenes and
+  conversations. The slots not selected are dimmed; all are bright while
+  choosing, in the open inventory and while the mouse pointer is free.
+- **Item in use:** the mouse wheel goes through no item, the quest items,
+  coins, rocks and, at a rope place, the rope. The top bar comes down with
+  the choice outlined in gold and goes up 1.5 s after the last step. The
+  choice becomes the item in use after 0.4 s, or at once with E; passing
+  over an item does nothing. The scroll can't be held and is skipped. X
+  puts the item back.
+- While the pointer is free, or another view draws (first person, script
+  cameras), clicks keep the original rules: hold E and click to interact
+  with a weapon out.
+- **F:** draws the weapon put away last, or puts away the one that is out
+  (Q still swaps, Alt still puts away).
+- **Changing the keys:** Options > Controls, Keyboard tab. Choose a row and
+  press the new key; one already in use is refused. The list scrolls
+  (arrows, wheel or the bar at the right). Left and Right change the tab. Previous and Next Item can have a key as well as the wheel. The
+  actions the original lacks are saved in `kq8-artifacts/controls.json`;
+  deleting that file brings back their defaults. A key that one of the
+  original thirteen actions already has stays theirs, and the page then
+  shows "-". With Classic only the original's thirteen are listed.
+- **Gamepad (Xbox layout):**
+
+  | Button | In play | On the map | In menus and questions |
+  | --- | --- | --- | --- |
+  | Left stick | walk, at any angle | pointer | pointer |
+  | Right stick | look | slide the map | |
+  | A | jump | click | press |
+  | B | put the item in use back; with none, open the inventory | close | back, or No |
+  | X | interact | | |
+  | Y | draw or sheathe | | |
+  | RT / LT | attack / power swing (hold) | zoom in / out | |
+  | LB / RB | previous / next healing item | page | |
+  | D-pad down | use the healing item | | choose |
+  | D-pad right | show or hide the bottom bar, as Z | | choose |
+  | D-pad left | nothing | | choose |
+  | D-pad up | swap hand and ranged weapon | | choose |
+  | L3 / R3 | walk or run / centre the camera | | |
+  | R3 twice | first person and back, as F2 | | |
+  | View / Start | map / menu | close / menu | Start: back |
+
+  **Inventory:** B opens both bars, and the D-pad moves a white outline
+  over everything carried. A uses the item: a key item becomes the item in
+  use (or goes back) and the inventory closes; a healing item is used, a
+  weapon drawn; the mask opens the main menu. X has Connor describe it. B
+  closes the inventory. The game goes on meanwhile.
+
+  **Hints:** while the controller is in use, the buttons that matter show
+  beside the crosshair (X with what it does to the target or with the item
+  in use, B to cancel it), and a D-pad stands on the healing slot that
+  D-pad down would use. Logged in `hints.log`; how they look is **not tested**.
+
+  Pulling the left stick back turns Connor round; with a weapon out he
+  backs away instead. In menus A presses the row chosen with the D-pad, or
+  what the pointer is on after the stick moved it. Camera Sensitivity
+  also sets the right stick's speed. A new save without a name gets one.
+  In first person and script cameras X and RT click the middle of the view.
+  In first person the right stick turns Connor and looks up and down (R3
+  levels the view); in script cameras it does nothing. The buttons are listed in Options > Controls,
+  Gamepad tab, and can't be changed yet.
+  Checked with a made-up controller (`gamepad.log`); a real one is **not
+  tested**.
+- **Pointer:** comes back for menus, questions and the map, when Z shows
+  the bars, or with the middle mouse button. The right button then still
+  drags the view.
+- **Stepping aside:** scripted camera scenes, conversations with their
+  own cameras and first person use the original views.
+- Checked by automated runs (`modern-camera.log`). The feel, the
+  crosshair's look and Connor's body when a wall pushes the camera very
+  close are **not tested** by eye.
+
+### Classic
+
 Follows Connor like the original's: it trails behind him, keeps above the
 ground, and can be swung, zoomed and tilted. It doesn't go through walls,
 closed doors or hills: when a building gets between it and Connor it
@@ -1128,13 +1224,14 @@ commands in `MODLOG.md`.
   `kq8 script-coverage` lists every command, Connor state, event,
   script call and object class the game's files use, and whether we
   have built it (2026-10-27).
-- **Smooth animation (`--smooth`, ours, off by default):** Connor,
+- **Smooth animation (Options > Graphics, or `--smooth` for one run; ours,
+  off by default):** Connor,
   creatures and objects move their parts smoothly between the stored
   frames (96 % of parts in Daventry; the rest still jump), and creatures,
   doors, chests, thrown items and bolts glide between the game's 15
   updates a second. Connor's rope climb too. The user's look
   (2026-10-25): limbs, gliding and the climb good.
-- **Smooth joins (with `--smooth`, ours):** a change of movement is
+- **Smooth joins (with smooth animation on, ours):** a change of movement is
   drawn mixed from the old pose to the new over 0.15 s (console `smooth
   join <seconds>`, 0 = off) where both movements' files share the part
   (Connor's own list: 83 % of changes; characters vary). Still jumps:
@@ -1186,6 +1283,8 @@ also played by the user.
   (kept only), `changeBmp` (drawn on animated objects).
 
 ## Viewer helpers (not in the original)
+
+H, U, F, G and B work only when the game is started with `--dev-keys`.
 
 - **H:** shows things the game hides or never uses (traps, sound sources,
   unused pictures, objects that appear later in the story; people and
@@ -1253,7 +1352,8 @@ repeated and checked in the logs. They do not change the game's rules.
   changes it while the window is open.
 - `--haze on|off`: haze at the start (default `on`). F8 changes it while
   the window is open.
-- `--smooth`: smooth animation (ours; off without it): models drawn
+- `--smooth`: smooth animation for this run (ours; without it, as saved in
+  Options > Graphics, off at first): models drawn
   part-way between their frames, creatures, doors, chests, thrown items
   and bolts between the game's updates, and a change of movement mixed
   over 0.15 s. The console words `smooth [on|off]` and `smooth join
@@ -1295,6 +1395,10 @@ repeated and checked in the logs. They do not change the game's rules.
   automatic turn it does not turn him again (as a held key in the
   original).
 - `--jump N`: press Jump once, before update N + 1 (repeatable).
+
+- `--camera modern|classic`: the camera style, instead of the saved one.
+- `--dev-keys`: turns on the helper keys F, G, B, H and U; F then no
+  longer draws or sheathes.
 
 ### Clicking and items (ground view only)
 

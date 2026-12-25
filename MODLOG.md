@@ -1,5 +1,461 @@
 # MODLOG
 
+## 2026-12-24 — Leaving Castle Daventry no longer drops Connor under the cave
+
+- Playtest bug: back in Daventry, Connor stood under the cave floor and could
+  not get out. For one moment after loading he stood at Daventry's usual start.
+  The cave was too far from there, so its floor was switched off, and he fell
+  through before it was back. How the frames fell decided if it happened, which
+  is why the automated campaign got past it.
+- He now stands at the portal's place as soon as the world is built, as in the
+  original (`world-change.md` rule 20.1). This also cures the same fall from
+  the Ice World to Barren and from Temple 2 back to Temple 1.
+- Checked: a new test (`portal_arrival.rs`: the castle's exit and Ice World to
+  Barren; it fails without the fix), the unit tests, and 17 of the 18 portals
+  once each. The user tested the fix by hand and it works. **Not tested:**
+  Swamp's `skport3`, which the test command could not open.
+- Not changed: a script that moves Connor far away inside one world could still
+  meet a switched-off floor on a slow frame. Not seen, only possible.
+- `cottage_door_mushrooms_and_castle_round_trip` fails at a pickup tutorial,
+  before any portal; it does so without this change too.
+- A game saved under the floor stays there. In the game's terminal window type
+  `move Connor 0 158281 305600 9925 0 0 0` and press Enter.
+- To try it: `cargo play`, load a save in the castle and leave by its exit:
+  Connor stands in the cave, on its floor.
+
+## 2026-12-24 — Aspect Ratio is a drop-down list too
+
+- Options > Graphics: Aspect Ratio opens the same list as Resolution (next
+  entry), with all seven ratios. Choosing one changes the display once, to the
+  nearest size of that shape. View Mode stays a switch, as it has two values.
+- As before, a ratio without a fullscreen size on this monitor can be chosen,
+  but only shows Resolution as Unavailable; the display stays as it is.
+- Checked: unit tests at both menu sizes, and real windowed runs: 16:9 chosen
+  with keys and with a click, closed without a choice, and the Resolution list
+  again. **Not tested:** by hand, how it looks, with a gamepad, and a choice in
+  fullscreen.
+- To try it: `cargo play`, Options > Graphics, click Aspect Ratio, click one.
+
+## 2026-12-24 — Resolution is a drop-down list
+
+- Options > Graphics: clicking Resolution (or Enter, A on the gamepad) opens a
+  list of all sizes. The display changes once, after a size is chosen. Escape,
+  B or a click elsewhere closes the list and changes nothing.
+- On the closed row Left and Right still go one size back or on. The longest
+  list fits the page, so it does not scroll.
+- The letters' gold color is now worked out in one place, shared with the
+  Controls page's bar.
+- Checked: unit tests at both menu sizes, and real windowed runs: 1024x768
+  chosen with keys, 1600x1200 with a click, and closed without a choice. **Not
+  tested:** by hand, how it looks, with a gamepad, and a choice in fullscreen.
+- `original_movies_display_every_interval_at_the_stream_clock` still fails, as
+  noted before (FFmpeg on this computer).
+- To try it: `cargo play`, Options > Graphics, click Resolution, click a size.
+
+## 2026-12-24 — A fullscreen mode Windows refuses no longer ends the game
+
+- Playtest crash: stepping through the fullscreen sizes, 1600x1200 at 100 Hz
+  was listed by the monitor but refused by the graphics driver, and winit
+  (the library that owns our window) stops the program when that happens.
+- We now ask Windows first (`fullscreen_switch.rs`). If it refuses, the size's
+  other refresh rates are tried; if all are refused, the display stays as it
+  is, the log says why, and the menu leaves that size out until a restart.
+- Checked: unit tests with made-up refusals, and a real run on this PC from
+  640x480 to 2048x1536 in fullscreen, plus a start at 3840x2160. **Not
+  tested:** a real refusal; this PC accepts 1600x1200, at 60 Hz.
+- Seen, not caused by this: going from fullscreen to a window can fail. The
+  window comes out too large (1926x1457 instead of 1280x960) and the game goes
+  back to fullscreen after 5 seconds. The build from before this does it too.
+- To try it: `cargo play`, Options > Graphics, View Mode to Fullscreen, then
+  click Resolution through all the sizes.
+
+## 2026-12-24 — Keyboard and mouse: help texts for the Modern camera
+
+- With the Modern style ten popups have our own text, naming your keys: the
+  camera, tilt, moving, combat, health items, inventory, both rope pages and
+  the two on using things. The rest, and all of Classic, stay the original's.
+- Checked: unit tests (every text fits, also with long key names; a key you
+  changed is named, a lost one left out), and real-game runs of the combat
+  page in both camera styles. **Not tested:** by hand, how the texts look,
+  and the inventory and rope steps from start to end with a real mouse.
+- To try it: `cargo play --world DeadCity --camera modern --god`, press F1:
+  the first page says to move the mouse. >> turns the pages.
+
+## 2026-12-24 — Gamepad: the tutorial popups name its buttons
+
+- After a button or stick was used, the tutorials, the F1 pages and the map's
+  Go tip name controller buttons; after a key press they are the original
+  texts with your keys. An open popup changes along.
+- The gamepad's wording is ours (`kq8_core::pad_help`), with a version for
+  each camera style. Pages that name no key or click stay the original's.
+- Not changed here: the keyboard and mouse texts (see the entry above).
+- Checked: unit tests (every text fits, every button name is real), and
+  real-game runs with the made-up controller (a tutorial in both camera
+  styles, the change while one is open, the back flip done as its text says).
+  My first back flip check failed only because it looked for the wrong word
+  in the log. **Not tested:** by hand, and how the texts look.
+- To try it: `cargo play --world DeadCity --camera modern --god`, press F1,
+  then a D-pad button: the camera page changes to the right stick. >> turns
+  the pages.
+
+## 2026-12-23 — Gamepad: D-pad right shows or hides the bottom bar
+
+- The same code as the Z key, with both camera styles. In the inventory it
+  still moves the outline. D-pad left stays free.
+- Options > Controls, Gamepad tab: a new row, Open/Close Interface.
+- Checked: unit tests and all real-game gamepad runs with the made-up
+  controller; the user confirmed it by hand (2026-12-24).
+- To try it: `cargo play --world Daventry --camera modern --god`, then press
+  D-pad right twice: the bar slides away and comes back.
+
+## 2026-12-23 — Keyboard and mouse: no wheel, healing keys or gold frame
+
+- The wheel alone does nothing in play; Shift + wheel still zooms. The
+  optional Previous Item and Next Item keys, which stood for the wheel, are
+  gone too. Items are taken by clicking the top bar; X puts one back.
+- Choosing and using the selected healing item have no keys any more (comma,
+  period, V) and can't get any. Keys 1-8 and clicking work as before. Old
+  saved keys for them are ignored.
+- The gold frame and the dimming of the other slots show only while the
+  gamepad was used last. The gamepad itself is unchanged.
+- Options > Controls, Keyboard tab: 15 rows instead of 20.
+- Checked: unit tests, and real-game runs with made-up keys, wheel and
+  controller. One gamepad run failed once, because the real mouse moved the
+  camera meanwhile; it passed when repeated. A made-up key press now comes
+  before the controller is read, as a real one does. **Not tested:** by hand,
+  and how it looks.
+- To try it: `cargo play --world DeadCity --camera modern --god`, turn the
+  wheel, press 1-8, then use a controller and press a key again.
+
+## 2026-12-23 — Graphics: a Smooth Animation row
+
+- Options > Graphics has Smooth Animation, On or Off, under Anisotropic. It
+  works at once and is remembered (`kq8-artifacts/smooth-animation.json`).
+  Off is still the default.
+- `--smooth` and the console word `smooth` count for that run only and don't
+  change what is saved.
+- The page was full: at 640x480 the rows are 29 pixels tall instead of 30, and
+  the small gap above Draw FPS is gone. My first try, only closing the gap,
+  still ran into Back.
+- Checked: unit tests at both menu sizes, and real-game runs (switched on in
+  the menu, on after a restart, switched off in a paused world, `--smooth`
+  not saved). **Not tested:** by hand, and how the page looks.
+- To try it: `cargo play`, then Options > Graphics > Smooth Animation.
+
+## 2026-12-23 — Gamepad: the right stick looks around in first person
+
+- Sideways it turns Connor, whose facing is the view, where the turn keys
+  could; not in a jump, a swing or a turn after a click. Up and down it tilts
+  the view within the original's limits. Speed: as with the Modern camera,
+  with Camera Sensitivity.
+- Ours: a tilt made with the stick stays while Connor walks (the original
+  levels the view then). R3, the mouse and the tilt keys end that.
+- Works with both camera styles.
+- Checked: unit tests and real-game runs with the made-up controller (turn,
+  tilt, walk with the view still up, R3 levels it). **Not tested:** by hand,
+  and how the speed feels.
+- Seen: back in third person the Modern camera keeps its old side, so after
+  turning round in first person it shows Connor from the front. F2 has done
+  the same before; one R3 puts the view behind him. Not changed.
+- To try it: `cargo play --world Daventry --camera modern --god`, R3 twice,
+  then the right stick.
+
+## 2026-12-23 — Gamepad: R3 twice for first person
+
+- Two presses of R3 within 0.35 s go to first person or back, by the same
+  code and locks as F2. The first press still centres the camera at once, so
+  a single R3 is as quick as before. The time is `TWICE_WITHIN` in
+  `gamepad.rs`.
+- Options > Controls, Gamepad tab: a new row, First Person, "R3 Twice".
+- Unchanged: in first person the right stick does nothing; the left stick
+  walks and turns.
+- Checked: unit tests, and a real-game run with the made-up controller (slow
+  presses only centre; a quick pair goes in, another comes back). **Not
+  tested:** by hand, and whether 0.35 s feels right.
+- To try it: `cargo play --world Daventry --camera modern --god`, then press
+  R3 twice quickly, and again to come back.
+
+## 2026-12-23 — Controls: a plain scroll bar
+
+- The bar is one dim gold strip, 6 pixels wide, with a brighter handle of the
+  same width and color. It was the volume slider's art, which is uneven when
+  stretched tall.
+- Checked: unit test at both menu sizes, pixel by pixel (one width, one color
+  each for strip and handle). **Not tested:** by hand.
+- To try it: `cargo play`, then Options > Controls.
+
+## 2026-12-23 — Controls: a Keyboard tab and a Gamepad tab
+
+- The two columns of the entry below were too much on one screen (the user).
+  Now one tab shows at a time, under Camera Sensitivity; the other tab's name
+  is drawn darker. Left and Right, a click or Enter on the tabs change it.
+- The Gamepad tab has its own rows instead of the keyboard's: moving is one
+  row, and Look, Attack and Menu are new. 16 rows with Modern, 11 with
+  Classic. It still only shows the buttons.
+- Checked: unit tests at both menu sizes, and real-game runs that change the
+  tab and then keys. **Not tested:** by hand, and how the tabs look.
+- To try it: `cargo play`, then Options > Controls, Down once, Right.
+
+## 2026-12-23 — One Controls page, and Camera Style moves to Options
+
+- Options now has Graphics, Controls and Camera Style (switched right there).
+  The Mouse and Keyboard pages and the Modern Keys tab are gone.
+- Controls is one table: action, key, gamepad button. All 20 actions with the
+  Modern camera, the original's 13 with Classic. 13 rows show at once; the
+  rest scroll with the arrows, the D-pad, the wheel or the bar at the edge.
+- Camera Sensitivity is on the same page, since it also sets the right stick.
+- The gamepad column only shows the buttons; they can't be changed yet. "-"
+  is an action without a button. An action without a key also shows "-"
+  (before: None).
+- Saved files are the same as before, so earlier settings stay.
+- Checked: unit tests at both menu sizes (every text fits its column,
+  scrolling, dragging, keys refused and assigned), and real-game runs that
+  change keys on the page and use them after a restart. **Not tested:** by
+  hand, and how the page and its scroll bar look.
+- Seen in the full run: `original_movies_display_every_interval_at_the_stream_clock`
+  fails ("FFmpeg ended after 0 of 1609 intervals"), alone too. It is in the
+  film code, which this does not touch; not run without the change.
+- To try it: `cargo play`, then Options > Controls.
+
+## 2026-12-23 — The healing slots stay on the screen, the selected one bright
+
+- Modern camera style: the eight slots stay up while the rest of the bar is
+  away, if one of them holds something; not in cutscenes and conversations.
+- The seven slots not selected are drawn at 45 % brightness. LB or RB (comma
+  or period), the open inventory and a free mouse pointer make all bright
+  until 1.5 s later. The number is `DIM_PERCENT` in `gui_view.rs`.
+- The D-pad glyph stands above the selected slot, without words. Gone: the
+  item names and counts, the amber potions, the hint in the bottom left
+  corner.
+- Captions outside conversations now stand above the slots.
+- Checked: unit tests; the slots drawn from the original art, pixel by
+  pixel; real-game runs with the made-up controller and keyboard. **Not
+  tested:** by hand, how dark the dimmed slots look.
+- To try it: `cargo play --world Daventry --camera modern --god --command "KQMonster::inventory Connor INVITEM_Mushroom 2,2" --command "KQMonster::inventory Connor INVITEM_Strength 2,2"`,
+  then Z on the keyboard to put the bar away, RB, and D-pad down.
+
+## 2026-12-23 — Gamepad: B cancels first, then opens the inventory
+
+- With an item in hand, B puts it back and nothing else; the next press
+  opens the inventory. With empty hands B opens it at once. Holding B does
+  nothing extra any more, and the hint reads "B Cancel".
+- Checked: unit tests and real-game runs with the made-up controller
+  (cancel, open, close, with B held on the cancel; the rope and a key).
+  **Not tested:** by hand.
+- To try it: `cargo play --world Daventry --at "217400,279300,3.14159" --god --command "KQMonster::inventory Connor INVITEM_KeepKey 1,8"`,
+  take the key from the inventory, then B twice.
+
+## 2026-12-23 — Gamepad hints: plainer words
+
+- With an item in hand the hint says just "Use": no "Climb" for the rope, so
+  it does not give away what happens, and no item names, since the picture is
+  there and X in the inventory describes it. "Put back" is now "Cancel".
+- Checked: unit tests and real-game runs with the made-up controller.
+  **Not tested:** by hand.
+- To try it: `cargo play --world Daventry --at "147646,207586,-1.57" --god --command "KQMonster::inventory Connor INVITEM_RopeAndHook 1,1"`,
+  then take the rope from the inventory.
+
+## 2026-12-22 — Gamepad hints: no more telling what to try
+
+- Removed the hint at a rope place that said to open the inventory for the
+  rope (in the entry below). With the rope in hand, X Climb still shows.
+- Checked: unit tests and a real-game run with the made-up controller: no
+  hint at the rope place before the rope is taken. **Not tested:** by hand.
+- To try it: the command of the entry below.
+
+## 2026-12-22 — Gamepad: hints for the buttons
+
+- Beside the crosshair: X with what it would do (Pick up, Open, Take, Talk,
+  Interact); with an item in use "X Use ..." (rope: Climb, rock: RT Throw)
+  and "Hold B Put back"; at a rope place, B for the inventory.
+- D-pad down's hint names the healing item it would use and how many are
+  left, on its slot or in the bottom left corner. Potions are amber.
+- They show only in play and only while the controller was used last. No
+  button does anything new.
+- Checked: unit tests and real-game runs with the made-up controller: the
+  rope up to the climb, the keep door with and without its key, coins picked
+  up, and the healing hint with the bar shown and away (`hints.log`).
+  **Not tested:** a real controller, how the hints look, and Talk, Take and
+  Throw in the real game.
+- To try it: `cargo play --world Daventry --at "147646,207586,-1.57" --god --command "KQMonster::inventory Connor INVITEM_RopeAndHook 1,1" --command "KQMonster::inventory Connor INVITEM_Mushroom 2,2" --command "KQMonster::inventory Connor INVITEM_Strength 2,2"`
+
+## 2026-12-22 — Gamepad: the inventory chooses key items
+
+- B opens the inventory (both bars). There A uses the outlined item, as a
+  left click does, and X describes it, as a right click does. A was
+  "describe" in the entries below.
+- Taking a key item, coins, rope or a rock closes the inventory, so X can
+  use it in the world. Healing items and weapons leave it open.
+- D-pad left and right no longer change the key item in play; they do
+  nothing there now. LB, RB and D-pad down still handle healing items. The
+  keyboard and mouse are unchanged.
+- Checked: unit tests and real-game runs with the made-up controller: using
+  two mushrooms, taking and putting back a key item, opening the keep door
+  with the key, drawing and putting away the crossbow, the mask's menu, and
+  describing every slot. **Not tested:** a real controller, and taking the
+  rope or a rock with A.
+- To try it: `cargo play --world Daventry`, B, D-pad, then A or X.
+
+## 2026-12-22 — Gamepad: B opens the bars at once
+
+- Pressing B now brings up both bars straight away. Holding it for 0.35 s
+  puts the item in use back and closes the bars. This swaps the press and
+  the hold of the entry below.
+- Checked: unit tests and the real-game runs with the made-up controller.
+  **Not tested:** a real controller.
+- To try it: `cargo play --world Daventry` and press B.
+
+## 2026-12-22 — Gamepad: hear what an item is
+
+- Hold B: both bars come in with a white outline on a slot. The D-pad moves
+  it over everything carried, A makes Connor describe it, B ends it. It
+  uses the same code as the mouse's right click.
+- Covers the key items (more than seven scroll), coins, mask, armour, hand
+  weapon, crossbow, rope, rocks and all eight healing items. Empty slots
+  are passed over.
+- A short press of B still puts the item back, now when it is let go.
+- Checked: unit tests and a real-game run with the made-up controller that
+  described each kind of item above, with its voice file found. **Not
+  tested:** a real controller, and hearing the voices.
+- To try it: `cargo play --world Daventry`, hold B, then D-pad and A.
+
+## 2026-12-22 — Gamepad support
+
+- An Xbox controller plays the game with the Modern camera: left stick
+  walks at any angle, right stick looks, and every button has a job (table
+  in `docs/FEATURES.md`). With a weapon out, pulling the stick back backs
+  Connor away facing the enemy; without one he turns round.
+- Menus, questions and the map work without a mouse: D-pad and A, or the
+  left stick as a pointer; B goes back. The map slides with the right stick
+  and zooms with the triggers. A new save gets a name by itself ("Daventry 1").
+- No new library: the engine already contains a gamepad reader. Presses and
+  what they caused are in `kq8-artifacts/logs/gamepad.log`.
+- Test runs use a made-up controller (`--key pad:...`) and ignore a real one.
+- Checked: unit tests, and real-game runs with the made-up controller:
+  walking, looking, sword, a lock, first person, map, saving, the portal
+  question, the key page and closing a failed film's message. The older
+  control, menu and help tests still pass. **Not tested:** a real
+  controller, how the sticks feel, skipping a film while it plays, talking
+  to characters, ropes and puzzles, the map's Go button.
+- Seen, not caused by this: films don't play on this computer. The FFmpeg
+  on the PATH is from January 2023 and refuses an option the viewer uses.
+- Not included: changing the buttons, vibration, button names in help texts,
+  looking around in first person, hearing an item's description.
+- To try it: plug in the controller, then `cargo play --world Daventry`.
+
+## 2026-12-22 — A menu page for the modern keys
+
+- Options > Keyboard has a tab, Modern Keys, for Interact, draw or
+  sheathe, healing, items and putting the item back. The thirteen original
+  rows are unchanged; the tab beside the title is the only addition there.
+- A key in use is refused on both pages (with Classic, the original page
+  ignores the modern keys). Next and Previous Item can have a key besides
+  the wheel. Saved in `kq8-artifacts/controls.json`.
+- Fixed `remapped_physical_keys_reach_connor_and_the_interface_after_restart`:
+  only the test was wrong. It still expected the original key layout.
+- Checked: unit tests, the page at both menu sizes on the original art, and
+  a real-game run that assigns three keys, restarts and uses them. **Not
+  tested:** by hand; how the page looks.
+- To try it: `cargo play`, Options, Keyboard, click Modern Keys.
+
+## 2026-12-22 — Choosing the item in use with the mouse wheel
+
+- With the Modern style the wheel goes through no item, quest items, coins,
+  rocks and the rope (only at a rope place). The top bar comes down with
+  the choice outlined and goes up 1.5 s after the last step. The choice is
+  taken after 0.4 s, or at once with E or a click. X puts the item back.
+- Camera zoom moved from the wheel to Shift + wheel.
+- While choosing, the strip also shows the item in use and nothing blinks,
+  so the pictures don't jump; otherwise the bar is as in the original.
+- Checked: unit tests, the outline's pixels on the original art, and
+  real-game runs: the keep door opens from the wheel and E alone, with and
+  without the sword out; rock, rope, X and Shift + wheel; Classic is
+  unchanged. By hand: the user confirmed the wheel works. **Not tested:**
+  more than seven quest items; first person.
+- To try it: `cargo play --world Daventry --at 217400,279300,3.14159 --command "KQMonster::inventory Connor INVITEM_KeepKey 1,30" --god`,
+  C to face the door, wheel down twice, then E.
+
+## 2026-12-22 — Choosing healing items with two keys
+
+- , and . select the previous or next healing item or potion carried and
+  use nothing; V uses the selected one (Modern style only). The slot has a
+  thin gold outline; the original art is unchanged. 1-8 and clicks work as
+  before and also move the selection. A used-up item hands over to the
+  next one carried.
+- With the bar hidden the eight slots come up alone for 1.5 s. This adds
+  an optional field to saves; older saves still load.
+- Checked: unit tests, the outline's pixels on the original art, and a
+  real-game run of selecting, using, running out, 1, a click and the
+  hidden bar; nothing happens in Classic. By hand: the user confirmed the
+  healing keys work.
+- To try it: `cargo play --world DeadCity`, press . a few times, then V.
+
+## 2026-12-22 — Interact and Attack are separate
+
+- With the Modern crosshair up, E acts on the target at once, weapon out or
+  not, and uses the item in use on it (a key on its lock). The left button
+  attacks with a weapon out even with an item in use; with nothing out it
+  does what E does. The crosshair now also marks usable things while a
+  weapon is out.
+- Classic, first person, script cameras and a freed pointer keep the
+  original rules (hold E and click).
+- Checked: unit tests, and real-game runs at Daventry's keep door: the key
+  opens it through E with and without the sword out, a swing does not, a
+  rock is refused by E and thrown by the left button, Classic is unchanged.
+  By hand: the user confirmed E works. **Not tested:** talking through E.
+- To try it: `cargo play --world Daventry --at 217400,279300,3.14159 --item INVITEM_KeepKey --god`,
+  C to face the door, then E. (`--god` because arrow traps fire there.)
+
+## 2026-12-22 — One key to draw or sheathe
+
+- F draws the weapon put away last, or puts away the one that is out, with
+  the Modern camera style only. It makes the original's own Delete and Alt
+  requests, so animations and scripted locks are unchanged.
+- New `kq8_core::controls` names player actions apart from their keys, so a
+  gamepad can cause the same actions later.
+- Checked: unit tests, and a real-game run with a sword, a crossbow and
+  first person; F does nothing in Classic. By hand: the user confirmed F works.
+- To try it: `cargo play --world DeadCity`, then press F twice.
+- Seen, not caused by this: `remapped_physical_keys_reach_connor_and_the_interface_after_restart`
+  also fails without the change. It still assumes the original key layout
+  (Up in use, Q free), not the W/S/D/A defaults.
+
+## 2026-12-22 — Developer keys need an option
+
+- F (flying camera), G and B (lift Connor), H (hidden objects) and U
+  (ground view) now work only with `--dev-keys`. The H and U hints on
+  screen are hidden without it.
+- Checked: unit tests and real-game runs with and without the option.
+
+## 2026-12-22 — Plan for modern controls
+
+- Wrote the plan in `docs/DESIGN.md`: draw or sheathe on one key, separate
+  Interact and Attack, and choosing healing and quest items without a
+  pointer, laid out so a gamepad can be added later.
+- The plan itself changed no code.
+
+## 2026-12-22 — Modern third-person camera with a crosshair
+
+- Added a second camera style, Modern (the new default), beside the
+  original one (Classic): over the shoulder, turned by the mouse, wheel
+  zoom, kept out of walls, movement relative to the view. Options >
+  Mouse > Camera Style switches; `--camera modern|classic` overrides.
+- Clicks act at a crosshair, which shows whether the target is in reach,
+  too far or an enemy. The middle mouse button or Z frees the pointer.
+- Found and fixed while testing: each script that borrowed the camera
+  left the view tilted about 0.2 radians further down.
+- Checked: unit tests, the Mouse menu at both sizes, and automated runs
+  (movement, a wall, a scripted click, a sword hit, first person and
+  script handovers).
+- **Not tested:** real mouse feel, the crosshair's look, picking up an
+  item through the crosshair, conversations and Connor's body when a wall
+  pushes the camera very close.
+- Seen, not caused by this: three installed-data tests also fail without
+  the change. `change_view_while_drawing_the_crossbow_then_reload_mid_swap`
+  failed every time; `original_barren_hammer_dwarf_camera_fight` fails now
+  and then; in the crystal tomb route Connor sometimes dies on update 391
+  (3 of 8 runs without the change, 2 of 8 with it).
+
 ## 2026-12-14 — Verify the Normal campaign through its ending
 
 - Fixed the Temple 2 book cutscene and verified that the Light Key

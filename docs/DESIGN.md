@@ -1,5 +1,466 @@
 # Design
 
+## M8 help texts for the Modern style with keyboard and mouse (planned and built 2026-12-24)
+
+Goal, from the user: with the Modern style the original's texts are partly
+wrong (it says to hold the right mouse button to turn the camera).
+
+1. With the Modern style and keyboard and mouse, the pages on the camera,
+   tilting, walking, fighting, health items, the inventory, the rope and
+   using things have our own text (`kq8_core::modern_help`). The others
+   stay the original's, because they are still right.
+2. The keys named are the player's own, as on the Controls page. If draw or
+   sheathe or put item back has lost its key, the text leaves it out.
+3. The Classic style keeps every original text. Otherwise the rules of "M8
+   help texts for the gamepad" below hold.
+
+## M8 help texts for the gamepad (planned and built 2026-12-24)
+
+Goal, from the user: the tutorial popups always named keys and the mouse.
+With a controller they should name its buttons.
+
+1. **The input used last decides,** by the same rule as the button hints:
+   after a button or stick the popup names buttons, after a key press it is
+   the original text with the player's keys. It changes while the popup is
+   open too. This holds for the tutorials, the F1 pages and the tip of the
+   map's unlit Go button.
+2. **Our own wording, the original's content.** The gamepad's texts
+   (`kq8_core::pad_help`) say no more about what to try than the original
+   page does. Pages that name no key or click (levels, falling, searching
+   the slain, pushing and the like) stay the original's.
+3. **The button names come from the gamepad's own table,** so a text can't
+   name a button that does something else.
+4. Where the two camera styles differ (looking, drawing a weapon, healing
+   items, walking backward) each has its own text.
+5. A text fits the popup: 7 lines of 38 characters. When a tutorial comes,
+   its sounds, the buttons and the checkbox are unchanged.
+
+The Modern style's own keyboard and mouse texts are the section above.
+
+## M8 item choosing is the gamepad's alone (planned and built 2026-12-23)
+
+Goal, from the user: with keyboard and mouse the wheel need not control the
+top bar, and no keys are needed to select a healing item or use the selected
+one, nor the gold frame. Keys 1-8 and clicking the bars do all of that.
+
+1. **The wheel no longer chooses the item in use.** Alone it does nothing in
+   play; Shift + wheel still zooms. The optional keys for the previous and
+   next item, which stood for the wheel, are gone too. Items are taken by
+   clicking the top bar (middle mouse button or Z frees the pointer), or in
+   the gamepad's inventory. X still puts the item in use back.
+2. **Previous, next and use healing item have no keys any more** (they were
+   comma, period and V) and can't be given any. An older `controls.json` that
+   names some is read without them. LB, RB and D-pad down stay.
+3. **The gold frame, and the dimming of the other seven slots, show only while
+   the controller was used last,** as the button hints do. After a key press
+   all eight are bright, without a frame. The slots still stay on the screen.
+4. The Keyboard tab has 15 rows instead of 20; the Gamepad tab is unchanged.
+
+## M8 Smooth Animation in Graphics (planned and built 2026-12-23)
+
+Goal, from the user: smooth animation (drawing the poses between the stored
+15 a second) could only be switched with `--smooth` or in the console. Give it
+a row in the menu, and remember it.
+
+### Rules
+
+1. **Graphics** gets a row **Smooth Animation**, On or Off, under Anisotropic.
+   To fit above Back, all rows now stand evenly from the title down: 29
+   pixels each at 640x480 (30 before), 36 at 800x600. The small gap above
+   Draw FPS is gone.
+2. It changes at once, and is saved on leaving Graphics, in a file of its own
+   (`smooth-animation.json`). Off is the default, as in the original.
+3. `--smooth` turns it on for that run whatever is saved. The console word
+   `smooth` also counts only for that run. The row shows what is really on;
+   only changing the row changes what is saved.
+4. Drawing only, as before: the game keeps its 15 updates a second.
+
+### Steps
+
+1. **Done.** The row (`kq8_core::graphics_menu`) and the choice (`modern_display`).
+2. **Done.** The viewer: loading, applying and saving it.
+
+## M8 one Controls page (planned and built 2026-12-23)
+
+Goal, from the user: the options for playing were scattered. Camera Style sat
+under Mouse although it has nothing to do with the mouse, and the modern
+camera's keys were a page inside the Keyboard page. Now there is one
+**Controls** page, and the camera has a row of its own.
+
+### Rules
+
+1. **Options** has Graphics, Controls and Camera Style, then the original's
+   rows. Camera Style is switched right there (Modern or Classic), with no
+   page behind it. The Mouse and Keyboard pages are gone.
+2. **Controls has two tabs, Keyboard and Gamepad,** each a list of actions.
+   (The first version had both as columns of one table; the user found that
+   too much on one screen, 2026-12-23.) Left and Right change the tab from
+   anywhere but the slider; so do a click on its name and Enter on the tabs.
+   The tab that is not open is drawn darker.
+3. **The rows follow the camera style.** With Modern the Keyboard tab has all
+   15 actions, related ones together. With Classic it has the original's 13,
+   in its order and words, since the other two do nothing there.
+4. **More rows than fit scroll.** 13 fit under Camera Sensitivity and the
+   tabs. Up and Down, the mouse wheel and the bar at the right edge move the
+   list; the bar shows only if there is more. It is a plain strip of one
+   width, dim gold, with a handle in the text's gold.
+5. **Keys** are changed as before: choose the row, press the key; a key in
+   use is refused. The files stay `movekeys.kq` and `controls.json`.
+6. **The Gamepad tab has its own rows:** moving is one row, and looking,
+   attacking and the menu are there too, which have no row among the keys.
+   Its buttons are read from the rules they follow (`gamepad::effect`), so
+   it can't say something else than they do. It only shows: buttons can't be
+   changed yet.
+7. **Camera Sensitivity** stands above the tabs because it sets both the mouse
+   and the right stick.
+
+### Steps
+
+1. **Done.** The page (`kq8_core::controls_menu`), drawn with the original
+   Keyboard page's fonts and prompts and the Options page's slider.
+2. **Done.** The Options rows, and the viewer's part: opening, saving, the
+   wheel and dragging.
+3. Not built: changing the gamepad's buttons.
+
+## M8 button hints (planned and built 2026-12-22)
+
+Goal: while playing with a controller, see which button does what at the
+moment it matters. Asked for by the user after testing the rope: with an
+item in hand it was not clear that X uses it, and D-pad down used strong
+potions by accident.
+
+A **hint** is a drawn button (no game art) with a few words beside it. The
+rules are in `kq8_core::hints`, the drawing in the viewer's
+`button_hints`. Hints only read the game; they never change what a button
+does. They show when the controller was used last, and go away with the
+keyboard, menus, the map, questions, cutscenes and conversations.
+
+### Rules
+
+1. **Beside the crosshair, nothing in hand:** X with what it would do to
+   the target in reach: Pick up, Open, Take, Talk, else Interact.
+2. **With an item in use:** X and "Use", grey while nothing is in reach;
+   below it B and "Cancel", which puts it back. Other cases:
+   - the rope: just "Use", always ready, since any click starts the climb.
+     Not "Climb": what the rope is for is the player's to find out;
+   - a rock: RT Throw;
+   - aimed at something lying on the ground or a chest: only "Cancel",
+     because the original refuses any item there ("This will not work").
+3. **A hint names a button, never what to try.** It speaks only of what the
+   player aims at or has taken in hand. At a rope place there is no hint
+   until the rope is in hand; the original's hook icon says enough. (The
+   user's decision, 2026-12-22, after trying a hint that said to open the
+   inventory for the rope.) This holds for later hints too.
+4. **The item D-pad down would use** has a D-pad with the lower arm lit
+   just above its slot, without words: the slot's own art and number say
+   what it is and how many are left. Captions stand in the same place, so
+   it hides while one shows.
+5. **The eight slots stay on the screen** (Modern camera style, also with
+   keyboard and mouse) while the rest of the bar is away and at least one
+   of their items is carried; not in cutscenes and conversations.
+6. **Only the selected slot is bright;** the other seven are drawn at 45 %
+   of their brightness, also while the whole bar shows. Choosing with LB or
+   RB, the open inventory and a free mouse pointer make all eight bright
+   until 1.5 s later. Only while the controller was used last; with the
+   keyboard all eight are bright and none has the frame.
+7. The item in use is not named: its picture is beside the crosshair, and
+   X in the inventory has Connor describe it.
+
+Rules 4 to 6 are the user's idea of 2026-12-23: the item's own art in place
+of our words ("Mushroom x2", potions in amber, in the corner while the bar
+was away).
+
+### Steps
+
+1. **Done.** Hints beside the crosshair (rules 1-3).
+2. **Done.** The healing hint (rule 4), reworked with rules 5 and 6: the
+   panels keep the slots up, the slots' picture is dimmed as it is drawn.
+3. Not built: hints in the inventory (A use, X describe, B close), on the
+   map, in menus and questions.
+4. Not built: the same hints with key names for keyboard and mouse.
+
+## M8 gamepad (planned and built 2026-12-22)
+
+Goal: play with an Xbox controller alone, with the Modern camera style.
+The buttons are those of the table in "M8 modern controls" below. Bevy, the
+engine under the viewer, already contains a gamepad reader (`gilrs`), so no
+new library is needed. Keyboard and mouse keep working at the same time.
+
+### How it works
+
+One system reads the controller before the rest of the input
+(`gamepad_input`; its rules are in `kq8_core::gamepad`) and turns buttons
+into what the game already understands: a named action, one of the thirteen
+original actions, the left mouse button or a menu key. What a button does
+depends on the **place** the player is in:
+
+| | Play | Map | Question or help | Menus | Films |
+| --- | --- | --- | --- | --- | --- |
+| Left stick | walk | pointer | pointer | pointer | |
+| Right stick | look | slide the map | | | |
+| A | jump | click | press | press | |
+| B | put the item in use back; with none, open the inventory | close | no, or close | back | skip |
+| D-pad | up: swap, down: heal, right: bottom bar | | choose | choose | |
+| LB / RB | healing item | page | | | |
+| LT / RT | power / attack | zoom out / in | | | |
+| View | open the map | close | | | |
+| Start | menu | menu | menu | back | skip |
+| L3 | walk or run | | | | |
+| R3 | centre the camera; twice: first person and back | | | | |
+
+### Rules
+
+1. **Dead zone.** Sticks at rest are never exactly in the middle, so the
+   first 24% of their travel counts as nothing. Triggers act from 40% and
+   let go below 25%.
+2. **Walking.** Connor walks the way the stick points in the view, at any
+   angle. Pulled toward the player he turns round and walks to the camera;
+   with a weapon out he backs away instead, still facing the enemy. The
+   stick does not change his speed: L3 switches walk and run.
+3. **Looking.** Speed grows with the square of the stick's travel, so small
+   movements aim finely. Options > Controls > Camera Sensitivity scales it too.
+4. **Where the view is not the Modern camera's** (first person, rope,
+   puzzles, script cameras) the left stick is the four movement keys, RT
+   clicks at the middle of the view and X is hold-to-interact with a
+   click there. The right stick does nothing, except in first person
+   (rule 11).
+5. **A presses what the player last pointed at:** the row chosen with the
+   D-pad, or whatever is under the pointer after the left stick moved it.
+   Sliders repeat while the D-pad is held.
+6. **One press does one thing.** A button held while the place changes does
+   nothing until it is let go, so A on a question does not also jump.
+7. **Saving** needs a name. A on a new slot without one types the world's
+   name and a number.
+8. Nothing is read while the window is not in front. Timed test runs ignore
+   a real controller and use a made-up one (`--key pad:...`), which enters
+   where the real one does.
+9. **The inventory** (the user's design, 2026-12-22) is both bars together.
+   B opens it with a white outline on a slot, and the D-pad moves the
+   outline over everything carried; empty slots are passed over.
+   - A is the original's left click: a key item, coins, rope or a rock
+     becomes the item in use, or goes back if it is in use already, and
+     the inventory closes. A healing item is used and a weapon drawn, and
+     it stays open. On the mask A opens the main menu.
+   - X is the original's right click: Connor describes the item.
+   - B closes it. A bottom bar that was away goes away again.
+
+   Both clicks go through the mouse's own code. The item in use keeps its
+   picture in the bar, outlined in gold. Play does not pause and the other
+   buttons do what they always do. The map, a conversation or a script
+   that takes the controls closes it too; after a menu or a help page it
+   is still open. With an item in use B only puts that back; the next press
+   opens the inventory (the user's decision, 2026-12-23: a press and a hold
+   on one button got in each other's way). The D-pad's left does nothing outside the
+   inventory, and right only shows or hides the bottom bar (rule 12): key items are not needed in a fight, unlike healing items,
+   so only those keep a quick way (LB, RB and D-pad down).
+10. **R3 twice within 0.35 s** goes to first person or back, exactly as F2,
+    with the same locks (the user's request, 2026-12-23). The first press
+    centres the camera at once; waiting to see whether a second one comes
+    would delay every centring. The second press only changes the view, and
+    a third starts again. Another button between the two breaks the pair.
+11. **Looking around in first person** (the user's request, 2026-12-23), at
+    the speed of rule 3 and with both camera styles. Sideways the right
+    stick turns Connor himself, because the view is always the way he
+    faces; so it works when the turn keys do, and not in a jump, a swing or
+    a turn after a click. Up and down it tilts the view within the
+    original's limits (31 degrees down, 90 up). The original levels the
+    view as soon as Connor walks; a tilt made with the stick stays, or the
+    view would jump back at every step. R3 levels it, and so do the mouse
+    and the tilt keys at the next step. Both change 15 times a second, like
+    everything in first person, and are drawn blended between.
+12. **D-pad right in play** shows or hides the bottom bar, exactly as Z
+    (the user's decision, 2026-12-23), with both camera styles. In the
+    inventory it still moves the outline. Left stays free.
+
+### Steps
+
+1. **Rules and reader:** the place, dead zones and buttons; `gamepad.log`
+   names the controller, each press and what it caused.
+2. **Play:** walking by the stick, looking, and all buttons.
+3. **Menus, questions and films.**
+4. **The map.**
+5. **The inventory** (rule 9).
+
+Left out for now: changing the buttons and vibration. Button names in the
+help texts: done, "M8 help texts for the gamepad".
+
+## M8 modern controls: weapons, items and healing without a pointer (planned 2026-12-22)
+
+**Status: approved 2026-12-22; all six steps are built.** Goal: every action in play is one
+press or hold of one button, with no mouse pointer. A gamepad can then be
+added later as a second source of the same actions. Play never pauses.
+Applies to the Modern camera style; Classic keeps the original controls.
+
+### What the game does today
+
+- **Healing on number keys is original.** Keys 1-8 use, in order:
+  Mushroom, Crystal, Sacred Water, Elixir of Life, then the Shield,
+  Strength, Clarity and Invisible potions (`interface.md` rules 38, 40).
+  It is already built.
+- **Putting a weapon away is original too, but split over two keys.** Q
+  (Delete in the original) draws the weapon used last; pressed again it
+  swaps hand and ranged weapon and never puts one away. Alt puts it away.
+- **There is no equipment to manage.** Connor carries one hand weapon,
+  one ranged weapon and one item per armour place; a new one replaces the
+  old one. Only two things are ever chosen: a quest item and a healing
+  item. So no inventory screen is needed.
+- **The original bars never pause the game.** The trouble is reaching the
+  top bar: with the Modern camera the player must free the pointer, which
+  stops the camera turning, then touch the top edge of the window. The
+  bar refuses to open there while a weapon is out.
+- **With a weapon out, a click attacks.** Opening a door or talking needs
+  E held during the click (some characters are exempt).
+- **F, G, B, H and U are developer keys in normal play.** F switches to
+  the free flying camera; G and B lift Connor into the air.
+
+### Actions
+
+An **action** is a named thing the player does ("draw or sheathe"), apart
+from the key that causes it. New code asks for actions, never for keys.
+
+| Action | Keyboard and mouse | Gamepad, later |
+| --- | --- | --- |
+| Move / look | W A S D / mouse | left / right stick |
+| Attack | left click | RT |
+| Power swing (hold) | Shift | LT |
+| Interact, talk, use the held item | E | X |
+| Jump | Space | A |
+| **Draw or sheathe** | **F** | **Y** |
+| Swap hand and ranged weapon | Q | D-pad up |
+| Previous / next healing item | none | LB / RB |
+| Use the selected healing item | none | D-pad down |
+| Use healing item 1-8 directly | 1-8 | none |
+| Take a quest item | click it in the top bar | in the inventory |
+| Put the held item back | X | B |
+| Walk or run / centre camera | R / C | L3 / R3 |
+| First person and back | F2 | R3 twice |
+| Show or hide the bottom bar | Z | D-pad right |
+| Map / main menu | Tab / Escape | View / Start |
+| Camera distance | Shift + wheel | none |
+
+On the gamepad B opens the inventory ("M8 gamepad" rule 9), which leaves
+the D-pad's left free.
+
+### Rules
+
+1. **Draw or sheathe.** Nothing out: draw the weapon put away last.
+   Anything out: put it away. It makes the original's own requests, so
+   the animations, saves and scripted locks stay the same. As in the
+   original, a press while jumping or stumbling is dropped. Alt still
+   puts away.
+2. **Interact and Attack are separate.** Interact always acts on the
+   crosshair target, weapon out or not. Attack swings or shoots with a
+   weapon out, even with a quest item in hand; it throws a held rock; with
+   no weapon out it does the same as Interact, so a plain click still
+   opens doors. The crosshair shows the Interact target as well.
+3. **Healing items** (gamepad only since 2026-12-23). One of the eight slots is marked as selected.
+   Cycling skips empty slots and uses nothing. 1-8 work as today and move
+   the mark. When a stack runs out the mark moves to the next one carried.
+4. **Quest items.** (Cycling was removed on 2026-12-23, see "M8 item choosing
+   is the gamepad's alone"; using the item in hand with Interact stays.) Cycling slides the top bar down, marks an item and
+   hides the bar again 1.5 s after the last step (the original's time for
+   showing a new item). The marked item becomes the item in use 0.4 s
+   after the last step, or at once on Interact. In the original the item
+   in use replaces the mouse pointer (Connor's model never holds it) and
+   is clicked on its target. With the crosshair its picture is drawn
+   beside the crosshair instead, and **Interact uses it on the target**: a
+   key on a keyhole, a coin on a trader. Same rules, different aiming. The wait matters: taking
+   the rope moves the camera, so passing over an item must do nothing.
+   The order is no item, quest items, coins, rocks, then the rope only
+   where it can be used. Items that cannot be held, such as the scroll,
+   are skipped. Drawing a weapon puts the held item back, as now.
+5. **The bars keep their original art and places.** Z and the middle mouse
+   button still free the pointer, and every bar still works by mouse.
+6. **Keys.** The original key file has exactly 13 rows, so the new actions
+   are saved in a separate local file, `kq8-artifacts/controls.json`. A
+   key the player already chose wins over a new default; the new action
+   is then left without a key and the log says so.
+
+### Steps, each separate and revertable
+
+1. **Done.** Developer keys F, G, B, H and U work only with a new start
+   option, `--dev-keys`. This frees F. With the option on, F is the
+   flying camera and draw or sheathe has no key.
+2. **Done.** The action list (`kq8_core::controls`), with draw or sheathe
+   as its first user.
+3. **Done.** Interact and Attack split (`ClickAsk`, `click_for` in
+   `kq8_core::weapons`). Interact takes over the key of the original's
+   hold-to-interact action, with any remap. It applies while the crosshair
+   is up; with a free pointer, in first person and in script cameras the
+   original rules stay, so the gamepad step still needs a way to interact
+   there. With a rock in use Interact offers it to the target.
+4. **Done.** Healing item selection (`kq8_core::healing`). The selected slot
+   has a thin gold outline. With the bar away the eight slots stay up alone
+   (since 2026-12-23, "M8 button hints" rules 5 and 6; before, for 1.5 s). The selection starts at the first
+   item carried and is not stored in saves. Using goes through the slot's
+   own number key, so all original rules hold (it also puts back the quest
+   item in use, and uses an item at full health).
+5. **Done; the cycling removed on 2026-12-23.** Quest item cycling (`kq8_core::quest_items`), and zoom on
+   Shift + wheel. Taking and putting back go through the bar's own click
+   rules. While choosing, the strip also shows the item in use, so the
+   pictures stand still under the gold outline; the original closes the
+   gap. A script or puzzle that refuses rocks leaves them out. If the
+   chosen item can't be taken any more, nothing changes. In first person
+   the wheel and X work too, but using the item there is still a click.
+6. **Done.** A menu page for the new keys. Options > Keyboard gets a second page,
+   reached by a tab beside the title; the thirteen original rows stay as
+   they are, because their page has no room left. It uses the same art,
+   prompt and refusal of a key in use. Rows: Interact (the same key as the
+   original's Toggle Cursor), draw or sheathe, previous and next healing,
+   use healing, previous and next item (a key as well as the wheel) and put
+   item back. With the Modern style the original page also refuses a key one
+   of these uses; with Classic it takes it, since they do nothing there.
+   Keys are saved in `kq8-artifacts/controls.json` (rule 6). Replaced on
+   2026-12-23 by one list, "M8 one Controls page".
+
+Each step gets unit tests and an automated run that logs the action, the
+key behind it and its result. Step 3 is done only when an item in use opens
+its lock through Interact, with and without a weapon out; step 5 only when
+the same works from cycling alone, with no pointer. Feel and looks need the user's eyes.
+
+### Left for the gamepad step
+
+Done in "M8 gamepad" above.
+
+## M8 modern third-person camera and crosshair (2026-12-22)
+
+Add a second camera style, **Modern**, beside the original one, now
+called **Classic**. Options > Camera Style chooses between them. Classic stays
+exactly as recreated, because it is the reference for M7. Modern is the
+default for normal play. Timed test runs (`--frames`, `--updates`) use
+Classic unless `--camera modern` is given.
+
+How it works, in plain language:
+
+1. The original camera keeps running at 15 updates a second underneath.
+   Modern is a layer that replaces only what is drawn, on every drawn
+   frame. After each update the original camera is put where Modern is,
+   so cutscenes, saves and scripts start from the view the player sees.
+2. The view sits behind Connor's right shoulder. Moving the mouse turns
+   it, the wheel changes the distance, and C swings it behind him. Test
+   lines from Connor to the camera find walls and ground; the camera
+   moves in at once and eases back out.
+3. While looking around, the mouse pointer is hidden and held by the
+   window (captured). A left click then acts at the screen's centre,
+   through the same click rules as before. Objects between the camera
+   and Connor are skipped, since the player aims past him.
+4. The crosshair shows a dot; a ring appears for something usable (gold
+   in reach, grey too far) or an enemy (red, with a weapon ready).
+   An item in hand is shown beside it.
+5. Forward and the side keys move Connor relative to the view. Back
+   still steps backward, so he can retreat while facing an enemy.
+6. The pointer comes back for the map, menus and questions, when Z
+   brings up the bars, or with the middle mouse button.
+7. Modern steps aside for camera scenes set by scripts, conversations
+   with their own cameras, rope climbs, tile puzzles and first person.
+   It takes over again from wherever that view ended.
+
+Steps: core camera maths with unit tests; the viewer layer; clicks and
+crosshair; movement; the menu row. Check by unit tests, menu tests at both
+sizes and an automated run whose `modern-camera.log` records positions,
+wall contacts and crosshair targets. The feel of the camera and the
+crosshair's look need the user's eyes.
+
 ## Unattended M6 campaign checks (2026-12-13)
 
 Use a single PowerShell entry point to launch the existing automated
@@ -16058,6 +16519,54 @@ selects one. If the fallback also fails, report failure as before.
 Keep the explicit legacy fullscreen diagnostic strict. Verify the
 retry state, preference handling and a real Windows launch using the
 saved unsupported fullscreen setting without manual gameplay testing.
+
+### M8 a fullscreen mode Windows refuses (2026-12-24)
+
+A monitor can list a fullscreen mode that the graphics driver then refuses.
+On the playtest machine (RTX 5070 Ti, 3840x2160 monitor) 1600x1200 at 100 Hz
+was refused with DISP_CHANGE_FAILED (-1). winit, the library that owns our
+window, asserts that the change succeeds, so the whole game stopped.
+
+Make the change ourselves just before winit does, with the same Windows call
+and the same listed mode. Once Windows has accepted a mode, winit's own call
+only repeats it. If a mode is refused, try that size's other refresh rates,
+nearest to the desktop's first. If all are refused, keep the current display
+and saved choice, log the reasons, and leave that size out of the menu until
+the game is closed, so the next click moves on to the next size. At start-up
+the existing 640x480 window recovery applies. Test the order, the refusals and
+the retained display without a monitor, and the accepted path with a real one.
+
+### M8 Aspect Ratio as a drop-down list (2026-12-24)
+
+Give Aspect Ratio the same list as Resolution (next section), with the same
+code, keys and rules. It offers all seven ratios. Choosing one does what
+stepping to it did: the display changes to the nearest size of that shape, and
+a ratio without a fullscreen size on this monitor only shows Resolution as
+Unavailable. Left and Right on the closed row still go one ratio back or on.
+View Mode has two values, so it stays a switch.
+
+### M8 Resolution as a drop-down list (2026-12-24)
+
+Each click on Graphics > Resolution moves one size on and changes the display
+at once, so reaching the wanted size takes many clicks and display changes.
+Make the row open a list instead.
+
+1. A click or Enter (A on the gamepad) on the row opens a list with every size
+   the row offers now, the current one marked. The display does not change yet.
+2. In the list Up and Down move the mark, and a click or Enter chooses. Only
+   then is the display asked to change, once. Choosing the current size does
+   nothing.
+3. Escape (B) or a click anywhere else closes the list and changes nothing
+   else. A second Escape leaves the page as before.
+4. On the closed row Left and Right still go one size back or on.
+5. The list hangs under the row. If it is too long for that, it moves up; the
+   space between the title and Back holds the longest list (12 standard sizes
+   and the monitor's own), so it never scrolls.
+6. If the monitor or its sizes change while the list is open, it closes.
+
+The other rows stay as they are. Test the input,
+the request and the drawn list at both menu sizes, then choose a size in the
+real program and check its log.
 
 ### M6 Dead City doorway collision state (2026-11-20)
 
