@@ -97,6 +97,8 @@ pub enum Group {
     Top,
     Bottom,
     MetersAlone,
+    /// Ours (M8 modern controls): the healing slots while the bar is away.
+    SlotsAlone,
     Map,
     Caption,
     Popup,
@@ -108,6 +110,7 @@ impl Group {
             Group::Top => &[Panel::Top],
             Group::Bottom => &[Panel::BottomLeft, Panel::Slots, Panel::BottomRight, Panel::Meters],
             Group::MetersAlone => &[Panel::Meters],
+            Group::SlotsAlone => &[Panel::Slots],
             Group::Map => &[Panel::Map],
             Group::Caption => &[Panel::Caption],
             Group::Popup => &[Panel::Popup],
@@ -119,6 +122,7 @@ impl Group {
             Group::Top => "top bar",
             Group::Bottom => "bottom bar",
             Group::MetersAlone => "meters alone",
+            Group::SlotsAlone => "eight slots alone",
             Group::Map => "map",
             Group::Caption => "caption",
             Group::Popup => "popup",
@@ -142,6 +146,10 @@ pub struct Panels {
     meters_pop: Option<f64>,
     /// Real ms left of the top bar's pop-up for news (rule 13; 4c-3).
     top_pop: Option<f64>,
+    /// Real ms for which all eight healing slots stay bright (M8 button
+    /// hints rule 6); older saves have none.
+    #[serde(default)]
+    slots_pop: Option<f64>,
     hands_off: bool,
     /// The bottom bar was shown when handsOff went on (rule 15).
     shown_before_hands_off: bool,
@@ -171,7 +179,7 @@ impl Panels {
 
     pub fn valid_checkpoint(&self) -> bool {
         self.slides.iter().all(|s| s.away.is_finite() && (0.0..=1.0).contains(&s.away))
-            && [self.meters_pop, self.top_pop].into_iter().flatten().all(|t| t.is_finite() && (0.0..=POP_MS).contains(&t))
+            && [self.meters_pop, self.top_pop, self.slots_pop].into_iter().flatten().all(|t| t.is_finite() && (0.0..=POP_MS).contains(&t))
             && self.now_ms == 0.0
     }
     /// The screen opens with `shown` shown and the rest hidden, all in
@@ -185,6 +193,7 @@ impl Panels {
             slides,
             meters_pop: None,
             top_pop: None,
+            slots_pop: None,
             hands_off: false,
             shown_before_hands_off: false,
             shown_before_talk: false,
@@ -341,11 +350,32 @@ impl Panels {
         }
     }
 
+    /// Ours (M8 button hints rule 5), every frame: whether the eight healing
+    /// slots stay up while the bar is away.
+    pub fn keep_slots(&mut self, on: bool) {
+        if !self.bottom_shown() && self.shown(Panel::Slots) != on {
+            self.set(Group::SlotsAlone, on, if on { "kept up: something to use is carried" } else { "nothing to use, or not in play" });
+        }
+    }
+
+    /// Ours (rule 6): the player chooses among the slots: all eight are
+    /// bright until 1.5 s after the last call.
+    pub fn focus_slots(&mut self) { self.slots_pop = Some(POP_MS); }
+
+    pub fn slots_in_focus(&self) -> bool { self.slots_pop.is_some() }
+
     /// Rule 13 (4c-3): the top bar comes down for news and goes up 1.5 s
     /// later.
     pub fn pop_top(&mut self, why: &str) {
         self.set(Group::Top, true, why);
         self.top_pop = Some(POP_MS);
+    }
+
+    /// Ours (M8 gamepad): the top bar stays while the player looks through
+    /// the bars; it goes up at the end.
+    pub fn hold_top(&mut self, on: bool, why: &str) {
+        if self.shown(Panel::Top) != on { self.set(Group::Top, on, why); }
+        self.top_pop = on.then_some(POP_MS);
     }
 
     /// Whether the top bar is in its popped time (rule 12).
@@ -386,6 +416,12 @@ impl Panels {
             if *left <= 0.0 {
                 self.meters_pop = None;
                 self.set(Group::MetersAlone, false, "pop-up over, 1.5 s (rule 25)");
+            }
+        }
+        if let Some(left) = self.slots_pop.as_mut() {
+            *left -= ms;
+            if *left <= 0.0 {
+                self.slots_pop = None;
             }
         }
         if let Some(left) = self.top_pop.as_mut() {
@@ -534,6 +570,50 @@ mod tests {
             restored.conversation(false);
             assert_eq!(restored.bottom_shown(), shown);
         }
+    }
+
+    #[test]
+    fn the_healing_slots_stay_up_while_the_bar_is_away() {
+        let mut p = start();
+        p.keep_slots(false);
+        assert!(p.shown(Panel::Slots), "a shown bar keeps its slots");
+        p.toggle_bottom("Space");
+        p.keep_slots(true);
+        p.update(50.0);
+        assert_eq!(p.away(Panel::Slots), 0.0, "they do not move as the bar goes");
+        p.update(5000.0);
+        assert!(p.shown(Panel::Slots) && !p.visible(Panel::Meters) && !p.bottom_shown());
+        // A cutscene; afterwards the bar is still away.
+        p.hands_off(true);
+        p.keep_slots(false);
+        assert!(!p.shown(Panel::Slots));
+        p.hands_off(false);
+        p.keep_slots(true);
+        assert!(p.shown(Panel::Slots) && !p.bottom_shown());
+        p.toggle_bottom("Space");
+        p.keep_slots(true);
+        assert!(p.bottom_shown() && p.shown(Panel::Slots));
+    }
+
+    #[test]
+    fn choosing_brightens_the_slots_until_a_while_after_the_last_press() {
+        let mut p = start();
+        assert!(!p.slots_in_focus());
+        p.focus_slots();
+        p.update(1000.0);
+        p.focus_slots();
+        let mut restored: Panels = serde_json::from_slice(&serde_json::to_vec(&p.saved()).unwrap()).unwrap();
+        assert!(restored.valid_checkpoint());
+        for p in [&mut p, &mut restored] {
+            p.update(1000.0);
+            assert!(p.slots_in_focus(), "each press starts the time again");
+            p.update(500.0);
+            assert!(!p.slots_in_focus() && p.shown(Panel::Slots));
+        }
+        // A save from before this field.
+        let mut old = serde_json::to_value(p.saved()).unwrap();
+        old.as_object_mut().unwrap().remove("slots_pop");
+        assert!(serde_json::from_value::<Panels>(old).unwrap().valid_checkpoint());
     }
 
     #[test]

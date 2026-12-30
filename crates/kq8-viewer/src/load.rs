@@ -4397,6 +4397,23 @@ impl Placer<'_> {
                 wanted.extend(record.into_inner());
             }
         }
+        // A scripted movement that is not in Conner.anm at all belongs to
+        // the weapon he holds then (Swamp's Henchman: `special kill2`, which
+        // only five hand weapons' lists have; Conner.anm has no such name).
+        // Which weapon that will be is not known here: load each one's own.
+        if let Some(f) = &self.connor_fight {
+            let in_list = |sections: &[kq_text::Section], word: &str| sections.first().is_some_and(|s| s.entries.iter()
+                .any(|(key, name)| key.to_ascii_lowercase().starts_with("movement") && name.trim().eq_ignore_ascii_case(word)));
+            let words: Vec<String> = wanted.iter().filter(|(file, word)| file.is_none() && !in_list(anm, word)).map(|(_, word)| word.clone()).collect();
+            if !words.is_empty() {
+                for (_, file) in &f.third_person.hand {
+                    let sections = read_set(self.game, self.world, file);
+                    for word in words.iter().filter(|word| in_list(&sections, word)) {
+                        wanted.insert((Some(file.clone()), word.clone()));
+                    }
+                }
+            }
+        }
         // pushing.md rule 11g (Q173): a `KQPaddleObject` (Dead City's
         // `paddle2`, loaded by a script) plays these itself; no script
         // line names them.
@@ -10291,10 +10308,10 @@ mod campaign_tests {
         let heading = kq8_core::connor_auto::heading_towards(from, [edge.position[0], edge.position[1]]);
         let ai = active.world.anims[0].character.as_ref().unwrap().ai.as_ref().unwrap();
         assert_eq!(ai.settings.alarm_radius, 0.);
-        active.world.connor_state = Some(kq8_core::character::state_number::WAIT);
+        active.world.connor_state = Some(kq8_core::character::state_number::ROPE);
         active.update();
         active.scripts.call("TowSklTp.cs", &["TowSklTp".into(), "On".into()], &mut active.world);
-        active.world.connor_state = Some(kq8_core::character::state_number::ROPE);
+        active.world.connor_state = Some(kq8_core::character::state_number::WAIT);
         for _ in 0..240 {
             active.update();
             if active.world.anims[0].character.as_ref().unwrap().ai.as_ref().unwrap().settings.alarm_radius > 0. { break; }

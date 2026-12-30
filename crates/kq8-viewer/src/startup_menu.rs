@@ -1,6 +1,7 @@
 //! Bevy input and display for the original startup menu.
 use crate::keyboard_input::Keyboard;
 use crate::option_settings::Preferences;
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow};
@@ -8,8 +9,10 @@ use kq8_audio::{Command, Output};
 use kq8_core::credits;
 use kq8_core::graphics_menu;
 use kq8_core::modern_display::{Choice as DisplayChoice, Ratio, ViewMode};
-use kq8_core::mouse_menu;
+use kq8_core::controls_menu;
 use kq8_core::keyboard_menu;
+use kq8_core::modern_display::SmoothAnimation;
+use kq8_core::mouse_menu::CameraStyle;
 pub use kq8_core::main_menu::Key;
 use kq8_core::main_menu::{Action, Art, Choice};
 use kq8_core::options_menu;
@@ -38,8 +41,8 @@ mod software_surface_tests;
 #[path = "graphics_lifecycle_tests.rs"]
 mod graphics_lifecycle_tests;
 #[cfg(test)]
-#[path = "mouse_menu_tests.rs"]
-mod mouse_menu_tests;
+#[path = "controls_menu_tests.rs"]
+mod controls_menu_tests;
 #[cfg(all(test, windows))]
 #[path = "graphics_profile_frontend_tests.rs"]
 mod graphics_profile_frontend_tests;
@@ -180,8 +183,7 @@ pub fn open_ending_credits(world: &mut World) -> Result<(), String> {
         menu.state.set_saves(has_saves);
         menu.options = None;
         menu.graphics = None;
-        menu.mouse = None;
-        menu.keyboard = None;
+        menu.controls = None;
         menu.slot_page = None;
         menu.credits = Some(page);
         credit_status(world, "doCredits");
@@ -242,8 +244,7 @@ fn end_credits(world: &mut World) {
     menu.credits = None;
     menu.options = None;
     menu.graphics = None;
-    menu.mouse = None;
-    menu.keyboard = None;
+    menu.controls = None;
     menu.slot_page = None;
     menu.state = choice;
     if let Ok((slots, corrupt)) = &slots {
@@ -439,10 +440,10 @@ pub fn ordinary_launch(args: &[String]) -> bool {
     while let Some(flag) = iter.next() {
         match flag {
             "--game" | "--renderer" | "--sound" | "--light" | "--haze" | "--dynamic"
-            | "--corners" | "--palette" | "--display-profile" => {
+            | "--camera" | "--corners" | "--palette" | "--display-profile" => {
                 iter.next();
             }
-            "--smooth" | "--windowed" | "--fullscreen" => {}
+            "--smooth" | "--windowed" | "--fullscreen" | "--dev-keys" => {}
             _ => return false,
         }
     }
@@ -530,8 +531,7 @@ pub struct Menu {
     slot_page: Option<(save_menu::Screen, save_menu::Art)>,
     options: Option<options_menu::Screen>,
     graphics: Option<graphics_menu::Screen>,
-    mouse: Option<mouse_menu::Screen>,
-    keyboard: Option<keyboard_menu::Screen>,
+    controls: Option<controls_menu::Screen>,
     movie: Option<MoviePage>,
     credits: Option<credits::Screen>,
     main_clock: std::time::Instant,
@@ -552,16 +552,31 @@ pub struct Menu {
 }
 
 impl Menu {
+    pub(crate) fn plays_movie(&self) -> bool { self.movie.is_some() }
+
+    /// What a gamepad's buttons do here (M8).
+    pub(crate) fn pad_place(&self) -> kq8_core::gamepad::Place {
+        use kq8_core::gamepad::Place;
+        if self.movie.is_some() { return Place::Film; }
+        Place::Menu { choosing_key: self.controls.as_ref().is_some_and(|c| c.capture) }
+    }
+
+    /// Types a name for a new save, for a player without a keyboard (M8).
+    pub(crate) fn name_new_save(&mut self, world: &str) -> Option<String> {
+        let number = self.slot_page.as_ref()?.0.unnamed_slot().filter(|_| self.typed.is_empty())?;
+        let name = format!("{world} {number}");
+        self.typed.extend(name.chars());
+        Some(name)
+    }
+
     fn active_mask_frame(&self) -> Option<(&'static str, usize)> {
         if self.movie.is_some() || self.credits.is_some() || self.slot_page.is_some() {
             return None;
         }
         let (page, clock) = if self.graphics.is_some() {
             ("Graphics", self.child_clock)
-        } else if self.mouse.is_some() {
-            ("Mouse", self.child_clock)
-        } else if self.keyboard.is_some() {
-            ("Keyboard", self.child_clock)
+        } else if self.controls.is_some() {
+            ("Controls", self.child_clock)
         } else if self.options.is_some() {
             ("Options", self.option_clock)
         } else {
@@ -586,8 +601,7 @@ impl Menu {
             slot_page: None,
             options: None,
             graphics: None,
-            mouse: None,
-            keyboard: None,
+            controls: None,
             movie: None,
             credits: None,
             main_clock: std::time::Instant::now(),
@@ -848,11 +862,10 @@ fn redraw(world: &mut World) {
         canvas_image(page.render())
     } else if let Some(page) = &menu.graphics {
         canvas_image(page.render(&world.resource::<Preferences>().settings.graphics, &menu.art, menu.mask_frame))
-    } else if let Some(page) = &menu.mouse {
-        canvas_image(page.render(world.resource::<Preferences>().mouse,&menu.art,menu.mask_frame))
-    } else if let Some(page) = &menu.keyboard {
+    } else if let Some(page) = &menu.controls {
         canvas_image(page.render(
             &world.resource::<Keyboard>().active,
+            world.resource::<Preferences>().mouse,
             &menu.art,
             menu.mask_frame,
         ))
@@ -889,8 +902,7 @@ pub(crate) fn resize_presentation(world: &mut World, size: [u32; 2]) {
         if !page.has_device_inventory() { page.set_high_resolution_available(high_available); }
         page.resize(&menu.art);
     }
-    if let Some(page) = &mut menu.mouse { page.resize(&menu.art); }
-    if let Some(page) = &mut menu.keyboard { page.resize(&menu.art); }
+    if let Some(page) = &mut menu.controls { page.resize(&menu.art); }
     if let Some((_, art)) = &mut menu.slot_page { art.resize(size); }
     redraw(world);
     refresh_cursor(world, true);
@@ -918,6 +930,14 @@ pub(crate) fn refresh_modern_display(world: &mut World, choice: DisplayChoice) {
     }
 }
 
+/// Windows refused a size: take it out of the open Graphics page.
+pub(crate) fn refresh_modern_host(world: &mut World) {
+    if !world.contains_resource::<Menu>() { return; }
+    let (native,modes) = modern_host_modes(world);
+    if let Some(screen) = &mut world.resource_mut::<Menu>().graphics { screen.set_modern_host(native,modes); }
+    redraw(world);
+}
+
 fn modern_host_modes(world: &mut World) -> ([u32; 2],Vec<[u32; 2]>) {
     let window_monitor = world.query_filtered::<&OnMonitor,With<PrimaryWindow>>()
         .iter(world).next().map(|on|on.0);
@@ -925,7 +945,8 @@ fn modern_host_modes(world: &mut World) -> ([u32; 2],Vec<[u32; 2]>) {
     let monitor = window_monitor.or(primary).and_then(|entity|world.get::<Monitor>(entity));
     monitor.map_or(([640,480],Vec::new()), |monitor| {
         ([monitor.physical_width,monitor.physical_height],
-            monitor.video_modes.iter().map(|mode|mode.physical_size.to_array()).collect())
+            monitor.video_modes.iter().map(|mode|mode.physical_size.to_array())
+                .filter(|&pixels|!crate::graphics_runtime::refused(world,monitor.name.as_deref(),pixels)).collect())
     })
 }
 
@@ -968,11 +989,11 @@ pub fn palette_changed(world: &mut World, values: crate::live_palette::Values, w
     if !world.contains_resource::<Menu>() { return; }
     let (handle,cursor) = {
         let mut menu = world.resource_mut::<Menu>();
-        let Menu { art,graphics,mouse,options,slot_page,.. } = &mut *menu;
+        let Menu { art,graphics,controls,options,slot_page,.. } = &mut *menu;
         art.set_palette(values.brightness,values.output);
         if let Some((_, page_art)) = slot_page { page_art.set_palette(values.brightness, values.output); }
         if let Some(page) = graphics { page.palette_changed(art); }
-        if let Some(page) = mouse { page.palette_changed(art); }
+        if let Some(page) = controls { page.palette_changed(art); }
         if let Some(page) = options { page.palette_changed(art); }
         (menu.image.clone(),canvas_image(menu.art.cursor_frame(menu.cursor_frame)))
     };
@@ -999,9 +1020,11 @@ fn option_key(world: &mut World, key: Key) {
     let log = world.resource::<crate::Shared>().log.clone();
     let old = world.resource::<Preferences>().settings.clone();
     let mut settings = old.clone();
-    let back = {
+    let (back, style) = {
         let mut menu = world.resource_mut::<Menu>();
-        let back = menu.options.as_mut().unwrap().input(key, &mut settings);
+        let page = menu.options.as_mut().unwrap();
+        let back = page.input(key, &mut settings);
+        let style = page.camera_style;
         if settings != old {
             settings.apply_groups(&mut menu.audio.groups);
             if old.volume[0] != settings.volume[0] {
@@ -1022,10 +1045,14 @@ fn option_key(world: &mut World, key: Key) {
             Key::Click(_, _) | Key::Enter => menu.audio.play("intrface.aud"),
             _ => {}
         }
-        back
+        (back, style)
     };
     if settings != old {
         world.resource_mut::<Preferences>().settings = settings.clone();
+    }
+    if style != world.resource::<Preferences>().mouse.camera_style {
+        world.resource_mut::<Preferences>().mouse.camera_style = style;
+        log.lock().unwrap().summary(format!("options: camera style {}", style.label()));
     }
     if back == options_menu::Destination::Credits {
         match credits_screen(world) {
@@ -1051,6 +1078,7 @@ fn option_key(world: &mut World, key: Key) {
                 screen.set_draw_fps(world.resource::<Preferences>().draw_fps);
                 screen.set_anti_aliasing(world.resource::<Preferences>().anti_aliasing);
                 screen.set_anisotropic(world.resource::<Preferences>().anisotropic);
+                screen.set_smooth_animation(SmoothAnimation { on: crate::smooth_view::on() });
                 if let Some(runtime) = world.get_resource::<crate::graphics_runtime::Runtime>() {
                     if let Some(active) = runtime.active() {
                         screen.set_device_inventory(runtime.inventory(),active.device.clone(),active.high);
@@ -1067,34 +1095,19 @@ fn option_key(world: &mut World, key: Key) {
             }
             Err(e) => log.lock().unwrap().summary(format!("graphics: could not open: {e}")),
         }
-    } else if back == options_menu::Destination::Mouse {
+    } else if back == options_menu::Destination::Controls {
         let source = &world.resource::<Source>().game;
-        match mouse_menu::Screen::open(source,&world.resource::<Menu>().art) {
-            Ok(screen) => {
+        let modern = style == CameraStyle::Modern;
+        match controls_menu::Screen::open(source, &world.resource::<Menu>().art, modern) {
+            Ok(mut screen) => {
+                screen.keys = world.resource::<Keyboard>().keys;
                 let mut menu = world.resource_mut::<Menu>();
                 menu.child_clock = std::time::Instant::now();
                 menu.mask_frame = 0;
-                menu.mouse = Some(screen);
-                log.lock().unwrap().summary("mouse: opened Camera Sensitivity settings");
+                menu.controls = Some(screen);
+                log.lock().unwrap().summary(format!("controls: opened with the {} camera's actions", style.label()));
             }
-            Err(error) => log.lock().unwrap().summary(format!("mouse: could not open: {error}")),
-        }
-    } else if back == options_menu::Destination::Keyboard {
-        let source = &world.resource::<Source>().game;
-        match keyboard_menu::Screen::open(source, &world.resource::<Menu>().art) {
-            Ok(screen) => {
-                let mut menu = world.resource_mut::<Menu>();
-                menu.child_clock = std::time::Instant::now();
-                menu.mask_frame = 0;
-                menu.keyboard = Some(screen);
-                log.lock()
-                    .unwrap()
-                    .summary("keyboard: opened original movekey.gui (13 actions)");
-            }
-            Err(e) => log
-                .lock()
-                .unwrap()
-                .summary(format!("keyboard: could not open: {e}")),
+            Err(e) => log.lock().unwrap().summary(format!("controls: could not open: {e}")),
         }
     } else if back == options_menu::Destination::Back {
         match world.resource_mut::<Preferences>().store() {
@@ -1119,7 +1132,9 @@ fn graphics_key(world: &mut World, key: Key) {
     let (native,modes) = modern_host_modes(world);
     let mut graphics = old.clone();
     let profile = world.contains_resource::<crate::graphics_runtime::Runtime>();
-    let (action, device, display, draw_fps, anti_aliasing, anisotropic) = {
+    let list = |world: &World| world.resource::<Menu>().graphics.as_ref().and_then(|page| page.open_list());
+    let list_before = list(world);
+    let (action, device, display, draw_fps, anti_aliasing, anisotropic, smooth_animation) = {
         let mut menu = world.resource_mut::<Menu>();
         menu.graphics.as_mut().unwrap().set_modern_host(native,modes);
         let cue = menu.graphics.as_ref().unwrap().sound(key);
@@ -1129,9 +1144,16 @@ fn graphics_key(world: &mut World, key: Key) {
         let draw_fps = menu.graphics.as_mut().unwrap().take_draw_fps_request();
         let anti_aliasing = menu.graphics.as_mut().unwrap().take_anti_aliasing_request();
         let anisotropic = menu.graphics.as_mut().unwrap().take_anisotropic_request();
+        let smooth_animation = menu.graphics.as_mut().unwrap().take_smooth_animation_request();
         if let Some(cue) = cue { menu.audio.play(cue); }
-        (action, device, display, draw_fps, anti_aliasing, anisotropic)
+        (action, device, display, draw_fps, anti_aliasing, anisotropic, smooth_animation)
     };
+    match (list_before, list(world)) {
+        (None, Some((name, count))) => log.lock().unwrap().summary(format!("graphics: {name} list open, {count} choices")),
+        (Some((name, _)), None) => log.lock().unwrap().summary(format!("graphics: {name} list closed, {}",
+            display.map_or("no display change".to_owned(), |choice| format!("chose {} at {}x{}", choice.ratio.label(), choice.pixels[0], choice.pixels[1])))),
+        _ => {}
+    }
     if let Some(draw_fps) = draw_fps {
         world.resource_mut::<Preferences>().draw_fps = draw_fps;
         world.resource_mut::<bevy::winit::WinitSettings>().focused_mode =
@@ -1145,6 +1167,10 @@ fn graphics_key(world: &mut World, key: Key) {
     if let Some(anisotropic) = anisotropic {
         world.resource_mut::<Preferences>().anisotropic = anisotropic;
         log.lock().unwrap().summary(format!("graphics: anisotropic filtering set to {}",anisotropic.label()));
+    }
+    if let Some(smooth_animation) = smooth_animation {
+        world.resource_mut::<Preferences>().smooth_animation = smooth_animation;
+        log.lock().unwrap().summary(format!("graphics: {}",crate::smooth_view::set(smooth_animation.on)));
     }
     if graphics.high_resolution != old.high_resolution {
         let requested = crate::display_mode::Size::from_high(graphics.high_resolution);
@@ -1198,62 +1224,48 @@ fn graphics_key(world: &mut World, key: Key) {
     redraw(world);
 }
 
-fn mouse_key(world: &mut World, key: Key) {
+fn controls_key(world: &mut World, key: Key) {
+    use controls_menu::Action;
     let log = world.resource::<crate::Shared>().log.clone();
+    let mut bindings = world.resource::<Keyboard>().active;
     let mut settings = world.resource::<Preferences>().mouse;
-    let action = {
+    let (action, own_keys) = {
         let mut menu = world.resource_mut::<Menu>();
-        let action = menu.mouse.as_mut().unwrap().input(key,&mut settings);
+        let Menu { art, controls, .. } = &mut *menu;
+        let page = controls.as_mut().unwrap();
+        let action = page.input(key, &mut bindings, &mut settings, art);
+        let own_keys = page.keys;
         match key {
             Key::Up | Key::Down | Key::Left | Key::Right | Key::Tab => menu.audio.play("click.aud"),
-            Key::Click(_,_) | Key::Enter => menu.audio.play("intrface.aud"),
+            Key::Enter | Key::Click(_, _) | Key::Physical(_) => menu.audio.play("intrface.aud"),
             _ => {}
         }
-        action
+        (action, own_keys)
     };
     if settings != world.resource::<Preferences>().mouse {
         world.resource_mut::<Preferences>().mouse = settings;
-        log.lock().unwrap().summary(format!("mouse: camera sensitivity {}%",settings.camera_sensitivity_percent));
-    }
-    if action == mouse_menu::Action::Back {
-        match world.resource_mut::<Preferences>().store() {
-            Ok(()) => log.lock().unwrap().summary("mouse: returned to Options; saved local preference"),
-            Err(error) => log.lock().unwrap().summary(format!("mouse: could not save preference: {error}")),
-        }
-        world.resource_mut::<Menu>().mouse = None;
-    }
-    redraw(world);
-}
-
-fn keyboard_key(world: &mut World, key: Key) {
-    use keyboard_menu::Action;
-    let log = world.resource::<crate::Shared>().log.clone();
-    let mut bindings = world.resource::<Keyboard>().active;
-    let mut menu = world.resource_mut::<Menu>();
-    let action = menu.keyboard.as_mut().unwrap().input(key, &mut bindings);
-    match key {
-        Key::Up | Key::Down | Key::Tab => menu.audio.play("click.aud"),
-        Key::Enter | Key::Click(_, _) | Key::Physical(_) => menu.audio.play("intrface.aud"),
-        _ => {}
+        log.lock().unwrap().summary(format!("controls: camera sensitivity {}%", settings.camera_sensitivity_percent));
     }
     match action {
-        Action::Capture => log.lock().unwrap().summary("keyboard: press desired key"),
-        Action::Rejected => log.lock().unwrap().summary("keyboard: key in use; retry"),
+        Action::Capture => log.lock().unwrap().summary("controls: press desired key"),
+        Action::Rejected => log.lock().unwrap().summary("controls: key in use; retry"),
         Action::Bound(row, v) => {
             world.resource_mut::<Keyboard>().active = bindings;
-            log.lock()
-                .unwrap()
-                .summary(format!("keyboard: assigned row {row} to Windows key {v}"));
+            log.lock().unwrap().summary(format!("controls: assigned row {row} to Windows key {v}"));
         }
+        Action::Assigned(action, v) => {
+            world.resource_mut::<Keyboard>().keys = own_keys;
+            log.lock().unwrap().summary(format!("controls: assigned {} to Windows key {v}", action.name()));
+        }
+        Action::Shows(tab) => log.lock().unwrap().summary(format!("controls: shows the {tab:?} tab")),
         Action::Back => {
-            menu.keyboard = None;
-            match world.resource_mut::<Keyboard>().store() {
-                Ok(()) => log.lock().unwrap().summary("keyboard: returned to Options"),
-                Err(e) => log
-                    .lock()
-                    .unwrap()
-                    .summary(format!("keyboard: could not store bindings: {e}")),
-            }
+            world.resource_mut::<Menu>().controls = None;
+            let keys = world.resource_mut::<Keyboard>().store();
+            let sensitivity = world.resource_mut::<Preferences>().store();
+            log.lock().unwrap().summary(match keys.and(sensitivity) {
+                Ok(()) => "controls: returned to Options".to_owned(),
+                Err(e) => format!("controls: returned to Options; could not save: {e}"),
+            });
         }
         Action::None => {}
     }
@@ -1433,9 +1445,10 @@ pub fn step(world: &mut World) {
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let capturing = world
         .resource::<Menu>()
-        .keyboard
+        .controls
         .as_ref()
         .is_some_and(|s| s.capture);
+    let turned = world.get_resource::<AccumulatedMouseScroll>().map_or(0.0, crate::keyboard_input::wheel_notches);
     if capturing {
         for &code in keys.get_just_pressed() {
             let key = if code == KeyCode::Escape {
@@ -1488,7 +1501,7 @@ pub fn step(world: &mut World) {
                     .is_some_and(|s| s.dragging)
                 || world
                     .resource::<Menu>()
-                    .mouse
+                    .controls
                     .as_ref()
                     .is_some_and(|s| s.dragging()))
         {
@@ -1499,7 +1512,7 @@ pub fn step(world: &mut World) {
         && (world.resource::<Menu>().slot_page.is_some()
             || world.resource::<Menu>().options.is_some()
             || world.resource::<Menu>().graphics.is_some()
-            || world.resource::<Menu>().mouse.is_some())
+            || world.resource::<Menu>().controls.is_some())
     {
         input.push((Key::MouseUp, true));
     }
@@ -1510,6 +1523,11 @@ pub fn step(world: &mut World) {
     );
     if let Some(key) = world.resource_mut::<Menu>().keys.pop_front() {
         input.push((key, false));
+    }
+    // Three rows for each notch of the wheel, as in most lists.
+    if turned != 0.0 && !capturing {
+        if let Some(page) = &mut world.resource_mut::<Menu>().controls { page.scroll(-3.0 * turned); }
+        if world.resource::<Menu>().controls.is_some() { redraw(world); }
     }
     if input.is_empty() {
         return;
@@ -1539,12 +1557,8 @@ pub fn step(world: &mut World) {
             }
             continue;
         }
-        if world.resource::<Menu>().keyboard.is_some() {
-            keyboard_key(world, key);
-            continue;
-        }
-        if world.resource::<Menu>().mouse.is_some() {
-            mouse_key(world, key);
+        if world.resource::<Menu>().controls.is_some() {
+            controls_key(world, key);
             continue;
         }
         if world.resource::<Menu>().options.is_some() {
@@ -1652,7 +1666,8 @@ pub fn step(world: &mut World) {
                 &world.resource::<Source>().game,
                 &world.resource::<Menu>().art,
             ) {
-                Ok(page) => {
+                Ok(mut page) => {
+                    page.camera_style = world.resource::<Preferences>().mouse.camera_style;
                     let mut menu = world.resource_mut::<Menu>();
                     menu.options = Some(page);
                     menu.option_clock = std::time::Instant::now();

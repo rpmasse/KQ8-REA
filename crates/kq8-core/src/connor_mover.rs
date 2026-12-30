@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use crate::collide::{BallStack, BoxCollider, BuildingCollider, ColliderKind, CylinderCollider, ObjectHit, OBSTACLE_BITS, PUSHABLE, SCRIPTED_PUSH};
+use crate::collide::{pair_collides, BallStack, BoxCollider, BuildingCollider, ColliderKind, CylinderCollider, ObjectHit, CONNOR_MASK, CONNOR_TYPE, OBSTACLE_BITS, PUSHABLE, SCRIPTED_PUSH};
 
 /// The ground under a point: height and unit normal (z > 0), or `None`
 /// where there is no ground (outside the terrain grid). For the terrain
@@ -253,6 +253,18 @@ impl<T: GroundLookup> MoverWorld for T {
 
     fn water(&self, x: f32, y: f32) -> Option<(f32, u32)> {
         GroundLookup::water(self, x, y)
+    }
+}
+
+/// The objects Connor is tested against now, in `order` (`None` = as
+/// listed). They were chosen by type and mask when the world was built, but
+/// a script can take the bits away later (`KQObject::collisionType`, e.g.
+/// the Swamp's `keepgate` when it opens), so the pair rule is asked again.
+pub fn solid_for_connor(objects: &[BoxCollider], order: Option<&[usize]>) -> Vec<usize> {
+    let solid = |i: &usize| objects.get(*i).is_some_and(|o| pair_collides(CONNOR_TYPE, CONNOR_MASK, o.kind.collision_type, o.kind.collision_mask));
+    match order {
+        Some(order) => order.iter().copied().filter(solid).collect(),
+        None => (0..objects.len()).filter(solid).collect(),
     }
 }
 
@@ -983,6 +995,19 @@ impl Mover {
         self.step_down = STEP;
         self.fall_timer = FALL_START_TIMER - FALL_TIMER_STEP;
         self.state = State::Fall { start_z: self.position[2] - JUMP_DEATH_OFFSET, stuck: 0 };
+    }
+
+    /// Connor's Fall state was entered while the mover was not falling: a
+    /// refused Fall request, kept waiting, was admitted after he had
+    /// already landed. The fall's own checks ("Falling off an edge" rules
+    /// 3-4) only run in `State::Fall`, so without this nothing ends it.
+    /// The start height is his height now. Returns whether it was needed.
+    pub fn fall_admitted(&mut self) -> bool {
+        if self.state != State::Normal {
+            return false;
+        }
+        self.state = State::Fall { start_z: self.position[2], stuck: 0 };
+        true
     }
 
     /// A script's `move` has just set his position (`objects.md` "(d)",
@@ -2342,6 +2367,28 @@ pub(crate) mod tests {
         // An accepted touch is not recorded: the other one is kept.
         let h = scene.sweep_told(&balls, [0.0, 1000.0, 0.0], [0.0, 0.0, 0.0], &mut |h| if h.what == "post" { Told::Pushed } else { Told::Contact });
         assert_eq!(h.map(|h| h.what), Some("second".to_string()));
+    }
+
+    #[test]
+    fn an_object_whose_collision_a_script_took_away_no_longer_stops_connor() {
+        // The Swamp's keepgate: type 8224, then `collisionType -9312`.
+        let mut gate = post([0.0; 3]);
+        gate.kind = ColliderKind { collision_type: 8224, collision_mask: 0, ..Default::default() };
+        let balls = BallStack::from_box(CONNOR_BOX.0, CONNOR_BOX.1);
+        let hit = |gate: &BoxCollider| {
+            let objects = [gate.clone()];
+            let order = solid_for_connor(&objects, Some(&[0]));
+            assert_eq!(order, solid_for_connor(&objects, None));
+            let mut scene = Scene::new(&Flat(0.0), &[], &objects);
+            scene.order = Some(&order);
+            scene.sweep(&balls, [0.0, 1000.0, 0.0], [0.0, 0.0, 0.0]).map(|h| h.what)
+        };
+        assert_eq!(hit(&gate), Some("post".to_string()));
+        gate.kind.collision_type &= !9312;
+        assert_eq!(hit(&gate), None);
+        // Its own mask can still ask for Connor (Daventry's waterfall).
+        gate.kind.collision_mask = 4;
+        assert_eq!(hit(&gate), Some("post".to_string()));
     }
 
     #[test]

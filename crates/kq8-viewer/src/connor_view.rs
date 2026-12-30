@@ -167,6 +167,11 @@ pub struct ConnorSim {
     /// The turn keys as events (M4 4a-7, `kq8_core::turn_keys`): the
     /// turn direction changes only on a key going down or up.
     pub turn_keys: kq8_core::turn_keys::TurnKeys,
+    /// The gamepad's stick, while he walks by the Modern camera's view (M8).
+    stick: Option<kq8_core::gamepad::Walk>,
+    /// How far its other stick turns him in first person since the last
+    /// update, radians, left positive (M8).
+    look_left: f32,
     /// `--hold`'s turn key held now: its direction, 0 for none.
     hold_turn_down: i8,
     /// `--hold`'s run switch has been set (once, at the start).
@@ -1053,6 +1058,16 @@ fn find<'a>(movements: &'a [DrawnMovement], set: Option<&str>, name: &str) -> Op
     movements.iter().find(|m| m.name.eq_ignore_ascii_case(name) || m.qualified.eq_ignore_ascii_case(name))
 }
 
+/// A movement a script's Special list names without an `AnimList`: as
+/// [`find`]; when neither the weapon's list nor his own has it (Swamp's
+/// Henchman killed with a weapon that has no `kill2`), the first other
+/// weapon's version. That last part is ours, not the original's: without it
+/// the scene's cameras would film Connor standing still.
+fn find_scripted<'a>(movements: &'a [DrawnMovement], set: Option<&str>, name: &str) -> Option<&'a DrawnMovement> {
+    find(movements, set, name).or_else(|| movements.iter().find(|m| !m.first_person
+        && m.name.contains('/') && kq8_core::connor::plain_movement_name(m.name).eq_ignore_ascii_case(name)))
+}
+
 impl ConnorSim {
     fn saved_movement_name(&self, name: &str) -> Option<&'static str> {
         let movement = self.drawn(name)?;
@@ -1644,6 +1659,8 @@ pub fn spawn_connor(
         mouth: 0,
         jump_start_z: None,
         turn_keys: Default::default(),
+        stick: None,
+        look_left: 0.0,
         hold_turn_down: 0,
         hold_run_set: false,
         repeat: None,
@@ -1732,6 +1749,8 @@ pub fn spawn_connor(
 #[allow(clippy::too_many_arguments)]
 pub fn connor_keys(
     keys: Res<crate::keyboard_input::GameKeys>,
+    actions: Res<crate::keyboard_input::Actions>,
+    modern: Option<Res<crate::modern_camera::ModernCamera>>,
     sim: Option<ResMut<ConnorSim>>,
     shared: Res<Shared>,
     mut start_lift: ResMut<StartLift>,
@@ -1740,8 +1759,11 @@ pub fn connor_keys(
     mut jump_at: ResMut<JumpAt>,
     mut turn_at: ResMut<TurnAt>,
     lookup: Option<Res<GroundLookup>>,
+    pad: Option<Res<crate::gamepad_input::Pad>>,
 ) {
     let Some(mut sim) = sim else { return };
+    sim.stick = pad.as_ref().and_then(|p| p.walk());
+    sim.look_left -= pad.map_or(0.0, |p| p.look().x);
     if let (Some([x, y, heading]), Some(lookup)) = (start_at.0, &lookup) {
         start_at.0 = None;
         let line = match lookup.0.floor_at(x, y) {
@@ -1868,6 +1890,11 @@ pub fn connor_keys(
     if away {
         sim.weapon_keys.push((kq8_core::weapons::Ask::Away, "Alt (Away) pressed".into()));
     }
+    // Ours, with the Modern style only (M8 modern controls).
+    let action = kq8_core::controls::Action::DrawOrSheathe;
+    if actions.just_pressed(action) && modern.is_some_and(|m| m.modern_style()) {
+        sim.weapon_keys.push((kq8_core::weapons::Ask::DrawOrSheathe, format!("{} pressed", action.name())));
+    }
     let c = &sim.controls;
     let forward = c.axis(c.forward, c.back);
     let run_pressed = c.run.is_some_and(|k| keys.just_pressed(k));
@@ -1963,7 +1990,46 @@ fn turn_key_event(sim: &mut ConnorSim, dir: i8, down: bool, what: &str, shared: 
     sim.log.detail(line);
 }
 
+/// Modern camera (M8, ours): the most Connor turns toward the way he is
+/// steered, radians per update (9 per second).
+const STEER_STEP: f32 = 9.0 / 15.0;
+
 impl ConnorSim {
+    /// Where he is drawn, `share` of the way through this update.
+    pub fn drawn_position(&self, share: f32) -> [f32; 3] {
+        let (a, b) = (self.previous.0, self.current.0);
+        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * share)
+    }
+
+    /// Modern camera: the movement keys go by the view (`heading`), so the
+    /// turn keys become side steps. Only while he stands or moves freely;
+    /// a click's own turn is left to finish.
+    fn steer_by_view(&mut self, intent: &mut Intent, heading: f32) {
+        if self.hands_off || self.walker.mode != Mode::Free || self.choosing() || self.walker.animation_input_lock {
+            return;
+        }
+        let left = self.turn_keys.held_last().unwrap_or(0);
+        intent.turn = 0;
+        let stick = self.stick.filter(|_| intent.forward != 0).map(|s| kq8_core::orbit_camera::steer_to(heading, s.angle, s.back));
+        let Some((wanted, walk)) = stick.or_else(|| kq8_core::orbit_camera::steer(heading, intent.forward, left)) else { return };
+        intent.forward = walk;
+        if self.walker.auto.is_none() {
+            // Kept unwrapped: the drawing blends from the last heading.
+            self.walker.heading += kq8_core::connor_auto::wrap(wanted - self.walker.heading).clamp(-STEER_STEP, STEER_STEP);
+        }
+    }
+
+    /// First person: the gamepad's right stick turns him where the turn
+    /// keys would. Like a held turn key it clears wall blocks.
+    fn turn_by_look(&mut self, left: f32) {
+        if left == 0.0 || self.hands_off || self.walker.animation_input_lock || self.choosing() || self.walker.auto.is_some()
+            || !matches!(self.walker.mode, Mode::Free | Mode::Push | Mode::Crash) {
+            return;
+        }
+        self.walker.key_event(MoveKey::Turn, true);
+        self.walker.heading += left;
+    }
+
     /// He can turn to face a listener (`talking.md` rule 7): in Wait,
     /// Move or the talk state.
     pub fn can_turn_to_listener(&self) -> bool {
@@ -2888,7 +2954,16 @@ impl ConnorSim {
         self.placement.angles = if flags & 2 == 0 { turn }
             else if note.is_none() { [pitch, roll, old.1 + turn[2]] } else { [pitch, roll, old.1] };
         self.walker.heading = self.placement.angles[2];
-        let tilt = note.map_or_else(String::new, |reason| format!(" ({reason})"));
+        let mut tilt = note.map_or_else(String::new, |reason| format!(" ({reason})"));
+        // A script has prepared him for a scene (`preSpecial`) and now turns
+        // him itself: what was left of the turn of his last swing or click
+        // must not go on (ours: it swung the Henchman's whole death round).
+        use kq8_core::connor_auto::{AutoKind, AutoPhase};
+        if self.walker.pre_special_stop && flags & 2 == 0
+            && self.walker.auto.as_ref().is_some_and(|a| a.kind == AutoKind::Point && a.phase == AutoPhase::Turning && a.cue.is_none()) {
+            self.walker.auto = None;
+            tilt += " (his unfinished automatic turn dropped)";
+        }
         let set = self.mover.position;
         let drop = self.mover.after_move(world);
         let mut rest = format!("; the move step: gravity step {drop:.1} -> z {:.1}", self.mover.position[2]);
@@ -3250,14 +3325,18 @@ pub fn connor_step(
     shared: Res<Shared>,
     mut characters: ResMut<crate::door_view::CharacterColliders>,
     mut doors: Option<ResMut<crate::door_view::DoorSim>>,
+    modern: Option<Res<crate::modern_camera::ModernCamera>>,
 ) {
     let (Some(mut sim), Some(lookup)) = (sim, lookup) else { return };
     let sim = &mut *sim;
+    let look_left = std::mem::take(&mut sim.look_left);
     if let Some(doors) = doors.as_mut() { sim.finish_talk_request(&mut doors.active); }
     if sim.walker.mode == Mode::ScriptedDie {
         sim.updates += 1;
         return;
     }
+    // Asked again each update: a script may have opened a gate.
+    let solid_order = objects.as_ref().map(|c| kq8_core::connor_mover::solid_for_connor(&c.0, order.as_ref().map(|o| &o.0[..])));
     let mut scene = MoverScene::new(
         &lookup.0,
         buildings.as_ref().map_or(&[][..], |b| &b.0),
@@ -3265,6 +3344,13 @@ pub fn connor_step(
     );
     scene.not_pushable = sim.not_pushable.clone();
     if let Some(doors) = doors.as_ref() {
+        // pushing.md "Do not reproduce": an object whose own script answers
+        // Connor's touch (Dead City's cracked pillar) is a wall for him, so
+        // the touch is a hit and its script hears of it.
+        use kq8_core::collide::{PUSHABLE, SCRIPTED_PUSH};
+        scene.not_pushable.extend(objects.iter().flat_map(|o| &o.0)
+            .filter(|o| o.kind.collision_type & (PUSHABLE | SCRIPTED_PUSH) == PUSHABLE && doors.active.has_contact_script(&o.name))
+            .map(|o| o.name.clone()));
         if let Some(tiles) = &doors.active.world.push_tiles {
             if tiles.solved {
                 scene.not_pushable.extend(tiles.cells.keys().cloned());
@@ -3273,7 +3359,7 @@ pub fn connor_step(
             }
         }
     }
-    scene.order = order.as_ref().map(|o| &o.0[..]);
+    scene.order = solid_order.as_deref();
     // M4 4d-12-3: the characters solid for him now.
     let solid = characters.list.clone();
     scene.characters = &solid;
@@ -3308,6 +3394,10 @@ pub fn connor_step(
     sim.scales_step(&mut intent);
     if sim.tile.is_some() || sim.secondary_tile.is_some() || sim.scales.is_some() {
         jump = false;
+    } else if let Some(heading) = modern.and_then(|m| m.steer_heading()) {
+        sim.steer_by_view(&mut intent, heading);
+    } else if doors.as_ref().is_some_and(|d| d.active.world.first_person) {
+        sim.turn_by_look(look_left);
     }
     for l in choice_lines.into_iter().chain(tile_lines) {
         let l = format!("connor update {}: {l}", sim.updates);

@@ -854,6 +854,8 @@ pub struct WorldState {
     calls_out: Vec<(String, Vec<String>)>,
     /// The active perspective and the script's paired-call memory (Q89/Q193).
     pub first_person: bool,
+    /// Where the game camera is, set by the caller after its update.
+    pub camera_at: Option<[f32; 3]>,
     pub camera_world: String,
     first_person_locked: bool,
     was_first_person: bool,
@@ -980,6 +982,9 @@ pub struct WorldState {
     /// bit 0x8 lost: far, off or hidden; `object-lighting.md` rule 41),
     /// lower case: clicks pass through them (M1 step 7b).
     switched_off: BTreeSet<String>,
+    /// The props present from the start have had their first trap contact
+    /// ([`Active::register_standing_props`]). False again after a restore.
+    pub standing_props_registered: bool,
     /// Remarks and speech (M4 4a-2, `talking.md`): every character's
     /// queue of lines.
     pub talk: Talk,
@@ -2156,9 +2161,10 @@ impl WorldState {
             old & CLICKABLE != 0,
             new & CLICKABLE != 0
         ));
-        if character.is_none() && (old ^ new) & CONNOR_MASK != 0 {
-            // No Daventry door script does this; the collider list is not
-            // rebuilt in this step.
+        // Doors, chests and scripted animated objects hand their type to
+        // his collision each update; plain objects and buildings don't yet.
+        let followed = self.door_index(name).is_some() || self.object_index(name).is_some() || self.chest_index(name).is_some();
+        if character.is_none() && !followed && (old ^ new) & CONNOR_MASK != 0 {
             self.note(format!("{at}: NOTE bits Connor collides with changed on {name}; not applied to his collision (not done)"));
         }
         "0".into()
@@ -3893,7 +3899,21 @@ impl WorldState {
         // A box object (a barrel, a script's copy such as Dead City's
         // `paddle2`): its click box moves here; its drawing and collider
         // in the viewer.
-        let placement = self.place_of(&who).map(|old| moved_placement(old, flags, position, turn).0);
+        let mut placement = self.place_of(&who).map(|old| moved_placement(old, flags, position, turn).0);
+        // Below the floor, a prop with `keepOnGround` is lifted onto it, as
+        // after any move (buildings.md rule 3): Dead City's `girlbx.02` is
+        // put at z -1.
+        let (mut flags, mut position, mut lifted) = (flags, position, String::new());
+        if self.prop_colliders.get(&who.to_ascii_lowercase()).is_some_and(|b| b.kind.keep_on_ground) {
+            if let Some(p) = placement.as_mut() {
+                let floor = self.heights.as_ref().and_then(|h| h(p.position[0], p.position[1], true));
+                if let Some(z) = floor.filter(|z| *z > p.position[2]) {
+                    lifted = format!("; lifted from {:.0} onto the floor at {z:.0}", p.position[2]);
+                    p.position[2] = z;
+                    (flags, position) = (flags & !1, p.position);
+                }
+            }
+        }
         let click_box = match self.clickables.iter_mut().find(|c| !c.gone && c.name.eq_ignore_ascii_case(&who)) {
             Some(c) => {
                 c.placement = moved_placement(c.placement, flags, position, turn).0;
@@ -3912,7 +3932,7 @@ impl WorldState {
                 }
             }
         }
-        self.note(format!("{at}: move {who} {flags} {position:?} {turn:?}: handed to the viewer{click_box}"));
+        self.note(format!("{at}: move {who} {flags} {position:?} {turn:?}: handed to the viewer{click_box}{lifted}"));
         self.requests.push(Request::Move { who, flags, position, turn, at: at.to_string() });
         "0".into()
     }
@@ -3941,18 +3961,20 @@ impl WorldState {
     /// `KQMonster::setReactPercent <who> <p>` and `KQMonster::setSpecialReact
     /// <who> <movement> <p>` (`fighting.md` rule 23, batch 2): `-1` puts
     /// the normal percent back to the default (0.9, Connor 0.5); `none` or
-    /// `null` clears the special react. Short lines are refused (Do not
-    /// reproduce: the original reads past the end).
+    /// `null` clears the special react and needs no percent (the tower's
+    /// `Off` gives none). Other short lines are refused (Do not reproduce:
+    /// the original reads past the end).
     fn react_command(&mut self, words: &[String], at: &str) -> String {
         let special = words[0] == "KQMonster::setSpecialReact";
+        let clears = special && words.get(2).is_some_and(|m| m.eq_ignore_ascii_case("none") || m.eq_ignore_ascii_case("null"));
         let need = if special { 4 } else { 3 };
-        if words.len() < need || !looks_like_number(&words[need - 1]) {
+        if !clears && (words.len() < need || !looks_like_number(&words[need - 1])) {
             self.note(format!("{at}: usage: {} <name> {}<percent>; nothing (fighting.md rule 23)", words[0], if special { "<movement> " } else { "" }));
             return "1".into();
         }
         let who = words[1].clone();
-        let p = number_value(&words[need - 1]) as f32;
-        let movement = special.then(|| words[2].clone()).filter(|m| !m.eq_ignore_ascii_case("none") && !m.eq_ignore_ascii_case("null"));
+        let p = if clears { 0. } else { number_value(&words[need - 1]) as f32 };
+        let movement = (special && !clears).then(|| words[2].clone());
         let shown = |v: Option<f32>, default: f32| v.map_or(format!("default {default}"), |v| v.to_string());
         let line = if who.eq_ignore_ascii_case(CONNOR) {
             if special {
@@ -4973,6 +4995,11 @@ impl WorldState {
         "0".into()
     }
 
+    /// Who hears Connor's state changes now.
+    pub(crate) fn connor_listeners(&self) -> Vec<String> {
+        self.notify.get(&CONNOR.to_ascii_lowercase()).cloned().unwrap_or_default()
+    }
+
     pub fn change_state_watch(&mut self, recipient: &str, issuer: &str, listen: bool, at: &str) {
         let list = self.notify.entry(issuer.to_ascii_lowercase()).or_default();
         let line = if listen {
@@ -5543,6 +5570,7 @@ impl Active {
                 connor_script_list: None,
                 deleted: BTreeSet::new(),
                 switched_off: BTreeSet::new(),
+                standing_props_registered: false,
                 connor_stats: None,
                 terrain_hazards: Default::default(),
                 connor_stats_events: 0,
@@ -5609,6 +5637,7 @@ impl Active {
                 spawned_monsters: BTreeMap::new(),
                 script_shapes: BTreeMap::new(),
                 first_person: false,
+                camera_at: None,
                 camera_world: String::new(),
                 first_person_locked: false,
                 was_first_person: false,
@@ -6296,6 +6325,40 @@ impl Active {
         calls
     }
 
+    /// A prop's collider has just joined the collision world: it enters
+    /// every trap it already stands in, without having to move (traps.md
+    /// rule 5c, object-lighting.md rule 41). Dead City's `girltrap` needs
+    /// its two fixed bumpers inside, so that the box leaving gives `Cue 302`.
+    pub fn register_standing_prop(&mut self, name: &str) -> Vec<String> {
+        let mut calls = Vec::new();
+        for i in 0..self.world.traps.len() {
+            // An earlier trap's script may have moved, deleted or changed it.
+            if self.world.is_deleted(name) || self.world.is_switched_off(name) { break; }
+            let Some(b) = self.world.prop_colliders.get(&name.to_ascii_lowercase()) else { break };
+            let collision_type = self.world.collision_type_of(name).unwrap_or(b.kind.collision_type);
+            let trap = &self.world.traps[i];
+            if !trap.counts(collision_type) || trap.inside.iter().any(|n| n.eq_ignore_ascii_case(name)) { continue; }
+            let b = b.clone();
+            let placement = self.world.place_of(name).unwrap_or(b.placement);
+            let balls = crate::collide::BallStack::from_box(b.min, b.max);
+            let shape = if b.kind.ball_stack { crate::trap::VisitorShape::Balls(&balls) }
+                else { crate::trap::VisitorShape::Box(placement.rotation) };
+            let v = Visitor { name: &b.name, collision_type, from: placement.position,
+                position: placement.position, min: b.min, max: b.max, shape };
+            calls.extend(self.trap_check_at(i, &v, false, false, None));
+        }
+        self.character_placements();
+        calls
+    }
+
+    /// The same for every prop whose collider is in the world now: once
+    /// after the world is built, and once more after a save is restored.
+    pub fn register_standing_props(&mut self) -> Vec<String> {
+        self.world.standing_props_registered = true;
+        let names: Vec<_> = self.world.prop_colliders.values().map(|b| b.name.clone()).collect();
+        names.iter().flat_map(|name| self.register_standing_prop(name)).collect()
+    }
+
     /// Retain original shapes for script placement, including restored occupants.
     pub fn register_prop_colliders(&mut self, colliders: impl IntoIterator<Item = BoxCollider>) {
         for b in colliders {
@@ -6700,25 +6763,62 @@ impl Active {
     /// The middle of a clickable object's box in the world (for the
     /// viewer's `--aim` test option).
     pub fn target_point(&self, name: &str) -> Option<[f32; 3]> {
-        let mid = |p: &Placement, (min, max): ([f32; 3], [f32; 3])| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k])));
+        self.target_box(name).map(|(p, (min, max))| p.to_world(std::array::from_fn(|k| 0.5 * (min[k] + max[k]))))
+    }
+
+    /// A clickable object's placement and box.
+    fn target_box(&self, name: &str) -> Option<(Placement, ([f32; 3], [f32; 3]))> {
         let w = &self.world;
         if let Some(i) = w.door_index(name) {
-            return w.doors[i].bounds.map(|b| mid(&w.doors[i].door.placement(), b));
+            return w.doors[i].bounds.map(|b| (w.doors[i].door.placement(), b));
         }
         // A character's box (M5 5c fix 4: `--aim` at a creature).
         if let Some(j) = w.character_index(name) {
-            return w.anims[j].character.as_ref()?.bounds.map(|b| mid(&w.anims[j].player.placement(), b));
+            return w.anims[j].character.as_ref()?.bounds.map(|b| (w.anims[j].player.placement(), b));
         }
         if let Some(i) = w.chest_index(name) {
-            return w.chests[i].bounds.map(|b| mid(&w.chests[i].chest.placement(), b));
+            return w.chests[i].bounds.map(|b| (w.chests[i].chest.placement(), b));
         }
         if let Some(i) = w.object_index(name) {
-            return w.objects[i].bounds.map(|b| mid(&w.objects[i].player.placement(), b));
+            return w.objects[i].bounds.map(|b| (w.objects[i].player.placement(), b));
         }
         if let Some(o) = w.items.get(name) {
-            return Some(mid(&o.placement()?, w.items.click_box(o)?));
+            return Some((o.placement()?, w.items.click_box(o)?));
         }
-        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| mid(&c.placement, (c.min, c.max)))
+        w.live_clickable(name).map(|i| &w.clickables[i]).map(|c| (c.placement, (c.min, c.max)))
+    }
+
+    /// For the Modern crosshair (M8, ours): whether a click on `name`
+    /// from `feet` would be in reach, by the click's own rules (a
+    /// conversation partner's areas, the river's 1,300, else the box).
+    /// `None`: a click there does nothing (no script). Changes nothing.
+    /// Also `None` for every tile of the Swamp's floor puzzle: only its safe
+    /// tiles have a script (secondary-tile-puzzles.md rule 17), so showing
+    /// that would give the answer away.
+    pub fn click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> Option<bool> {
+        let w = &self.world;
+        if w.swamp_tiles.contains_key(&name.to_ascii_lowercase()) { return None; }
+        let known = w.items.index(name).is_some() || w.chest_index(name).is_some() || w.object_index(name).is_some() || w.door_index(name).is_some();
+        if !known {
+            let clickable = w.clickables.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+                .is_some_and(|c| c.script.is_some() || c.class.eq_ignore_ascii_case("RiverControl"));
+            let building = self.building_index(name).is_some_and(|i| w.buildings[i].script.is_some());
+            if !clickable && !building { return None; }
+        }
+        Some(self.in_click_reach(name, feet, attack_dist))
+    }
+
+    fn in_click_reach(&self, name: &str, feet: [f32; 3], attack_dist: f32) -> bool {
+        if let Some(info) = self.world.conv_infos.iter().find(|f| f.partner().eq_ignore_ascii_case(name)) {
+            let p = [feet[0], feet[1]];
+            return info.special_area(p).is_some() || info.in_area(0, p);
+        }
+        let river = self.world.clickables.iter().any(|c| c.name.eq_ignore_ascii_case(name) && c.class.eq_ignore_ascii_case("RiverControl"));
+        let reach = if river { 1300.0 } else { 2.0 * attack_dist };
+        let target = self.target_box(name).or_else(|| {
+            self.building_index(name).map(|i| &self.world.buildings[i]).map(|b| (b.placement, b.bounds))
+        });
+        target.is_some_and(|(p, (min, max))| distance_to_box(feet, &p, min, max) < reach)
     }
 
     /// The click line from `origin` (the camera's eye) along `dir` (length
@@ -8911,6 +9011,34 @@ endif
         assert_eq!(a.world.world_click_action(false, false), WorldClick::Interact);
         a.world.connor_dying = true;
         assert_eq!(a.world.world_click_action(false, false), WorldClick::Blocked);
+    }
+
+    /// M8 modern controls rule 2.
+    #[test]
+    fn interact_uses_the_item_and_attack_the_weapon_that_is_out() {
+        use crate::weapons::{ClickAsk, WeaponMode, WorldClick};
+        let mut a = with_items("give SilverCoins 1");
+        let both = |w: &WorldState| (w.click_for(ClickAsk::Interact, false), w.click_for(ClickAsk::Attack, false));
+        assert_eq!(both(&a.world), (WorldClick::Interact, WorldClick::Interact), "nothing out: a click still opens doors");
+        for held in [None, Some("NoName0".to_string())] {
+            a.world.hand = held;
+            a.world.weapon_mode = WeaponMode::Hand;
+            assert_eq!(both(&a.world), (WorldClick::Interact, WorldClick::Swing));
+            a.world.weapon_mode = WeaponMode::Ranged;
+            assert_eq!(both(&a.world), (WorldClick::Interact, WorldClick::Shoot));
+        }
+        for ask in [ClickAsk::Interact, ClickAsk::Attack, ClickAsk::Original { ctrl: true }] {
+            assert_eq!(a.world.click_for(ask, true), WorldClick::Blocked);
+        }
+        // A rock is thrown by Attack only; the rope climbs, unless the
+        // weapon that is out is used.
+        for (category, interact, attack) in [("Rock", WorldClick::Interact, WorldClick::ThrowRock), ("Rope", WorldClick::Climb, WorldClick::Shoot)] {
+            let kind = a.world.items.get("NoName0").unwrap().kind.clone();
+            a.world.items.types.types.iter_mut().find(|t| t.name.eq_ignore_ascii_case(&kind)).unwrap().category = category.into();
+            assert_eq!(both(&a.world), (interact, attack), "{category}");
+        }
+        a.world.weapon_mode = WeaponMode::None;
+        assert_eq!(both(&a.world), (WorldClick::Climb, WorldClick::Climb));
     }
 
     #[test]
@@ -12401,6 +12529,11 @@ endif
         a.test_command("KQMonster::setReactPercent Connor -1", "t");
         a.test_command("KQMonster::setSpecialReact Connor none -1", "t");
         assert_eq!(a.world.connor_react, (None, None), "back to his own 0.5");
+        for clear in ["none", "null"] {
+            a.test_command("KQMonster::setSpecialReact Connor reactback 0.48", "t");
+            assert_eq!(a.test_command(&format!("KQMonster::setSpecialReact Connor {clear}"), "t").as_deref(), Some("0"));
+            assert_eq!(a.world.connor_react.1, None, "clearing needs no percent (towSklTp.cs Off)");
+        }
         assert_eq!(a.test_command("KQMonster::setSpecialReact Connor reactback", "t").as_deref(), Some("1"), "a short line is refused");
         a.world.connor_at = Some([1000.0, 2000.0, 300.0]);
         a.world.connor_heading = 0.0;
@@ -12576,6 +12709,56 @@ deleteObject waterfall2
     }
 
     #[test]
+    fn tower_greets_connor_as_he_gets_off_the_rope_and_the_camera_flight_starts_the_fight() {
+        use crate::character::state_number::{MOVE, ROPE, WAIT};
+        let mut a = fighter();
+        let name = a.world.anims[0].player.name.clone();
+        let c = a.world.anims[0].character.as_deref_mut().unwrap();
+        c.tower = Some(crate::tower_skeleton::Tower::new(kq8_data::characters::TowerKeys { real_alarm: 5000., react_pause: 1.2, stun_pause: 1.5, move_time: 0. }));
+        c.ai.as_mut().unwrap().settings.alarm_radius = 0.;
+        a.world.connor_at = Some([0., -2500., 100.]);
+        a.world.camera_at = Some([10., 20., 30.]);
+        a.world.first_person = true;
+        // Its trap makes it listen while he already hangs on the rope.
+        a.world.connor_state = Some(ROPE);
+        a.world.observe_connor_state();
+        a.world.change_state_watch(&name, "Connor", true, "test");
+        a.update();
+        let told = |a: &Active, text: &str| a.world.fight_log.iter().filter(|l| l.contains(text)).count();
+        let radius = |a: &Active| a.world.anims[0].character.as_ref().unwrap().ai.as_ref().unwrap().settings.alarm_radius;
+        assert_eq!(told(&a, "tower greeting"), 0, "not while he climbs");
+        a.world.requests.clear();
+        a.world.connor_state = Some(WAIT);
+        a.update();
+        assert_eq!(told(&a, "tower greeting"), 1);
+        assert!(!a.world.first_person && a.world.rope_first_person_lock);
+        assert!(matches!(&a.world.requests[..], [Request::HandsOff { on: true, .. }, Request::CamSpot { newlist: true, .. }, Request::CamCut { .. }]), "{:?}", a.world.requests);
+        assert_eq!(radius(&a), 0.);
+
+        a.world.requests.clear();
+        assert!(a.world.tower_speech_ended(&name, kq8_data::msg::Tuple::new(2000, 16, 0, 18, 1)));
+        assert!(matches!(&a.world.requests[..], [Request::CamSpot { spot, .. }, Request::CamFly { seconds: None, .. }] if *spot == [10., 20., 30.]), "{:?}", a.world.requests);
+        for _ in 0..5 { a.update(); }
+        assert_eq!(radius(&a), 0., "not before the camera is back");
+        a.world.camera_flight_ended();
+        a.update();
+        assert_eq!(radius(&a), 5000.);
+        assert!(a.world.first_person && !a.world.rope_first_person_lock);
+        assert!(a.world.requests.iter().any(|r| matches!(r, Request::HandsOff { on: false, .. })));
+        assert_eq!(told(&a, "tower line 2000 16 0 98 1"), 0, "only when the Invisible potion runs");
+
+        for state in [MOVE, ROPE, WAIT] { a.world.connor_state = Some(state); a.update(); }
+        assert_eq!(told(&a, "tower greeting:"), 1, "once only");
+
+        // The slot does not hold the radius: a load must give it back.
+        let saved = a.world.saved_placed_characters_for_disk_save();
+        let saved: Vec<SavedPlacedCharacter> = serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        a.world.anims[0].character.as_deref_mut().unwrap().ai.as_mut().unwrap().settings.alarm_radius = 0.;
+        a.world.restore_placed_characters(&saved);
+        assert_eq!(radius(&a), 5000.);
+    }
+
+    #[test]
     fn tower_waits_at_a_drop_and_holds_its_attack_while_connor_is_on_the_rope() {
         struct Ledge;
         impl crate::connor_mover::GroundLookup for Ledge {
@@ -12643,7 +12826,7 @@ deleteObject waterfall2
         let name = a.world.anims[0].player.name.clone();
         a.world.simulation_time = 10.0;
         a.world.anims[0].character.as_deref_mut().unwrap().tower = Some(crate::tower_skeleton::Tower::new(keys));
-        a.world.tower_notified(&name, &["Connor".into(), "0".into(), state_number::ROPE.to_string()]);
+        a.world.tower_notified(&name, &["Connor".into(), state_number::ROPE.to_string(), state_number::WAIT.to_string()]);
         a.world.tower_fall_start(0);
         {
             let tower = a.world.anims[0].character.as_deref_mut().unwrap().tower.as_mut().unwrap();
@@ -12664,7 +12847,7 @@ deleteObject waterfall2
         let tower = restored.world.anims[0].character.as_deref().unwrap().tower.as_ref().unwrap();
         assert_eq!((tower.move_time, tower.time_to_run, tower.flinch_pause), (6.0, 4.0, 1.2));
         assert!(tower.stagger_ended);
-        restored.world.tower_notified(&name, &["Connor".into(), "0".into(), state_number::ROPE.to_string()]);
+        restored.world.tower_notified(&name, &["Connor".into(), state_number::ROPE.to_string(), state_number::WAIT.to_string()]);
         assert!(!restored.world.fight_log.iter().any(|line| line.contains("tower line 2000 16 0 18 1")), "the greeting must not repeat");
         assert!(restored.world.tower_cue(&name, Some(&"50".into())));
         assert!(restored.world.fight_log.iter().any(|line| line.contains("tower line 2000 16 12 22 2")), "the saved fall must continue to its second scream");
